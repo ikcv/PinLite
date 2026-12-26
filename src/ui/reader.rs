@@ -63,7 +63,7 @@ impl Reader {
             ..Self::default()
         }
     }
-    fn preview(&mut self, ui: &mut Ui, bounds: Rect, selection: &mut String) {
+    fn preview(&mut self, ui: &mut Ui, bounds: Rect, selection: &mut String, words: &str) {
         let Some(photo) = &self.photo else { return };
         let base = fit(bounds, self.original);
         if self.zoom == 0. {
@@ -82,10 +82,6 @@ impl Reader {
             }
             if ui.input(|i| i.pointer.middle_down()) {
                 self.pan += ui.input(|i| i.pointer.delta());
-            }
-            if ui.input(|i| i.pointer.secondary_clicked()) {
-                self.zoom = 1.;
-                self.pan = Vec2::ZERO;
             }
         }
         let size = base.size() * self.zoom;
@@ -121,10 +117,26 @@ impl Reader {
         if button.clicked() {
             self.highlight = !self.highlight;
         }
+        response.context_menu(|ui| {
+            self.copied |= copy_item(
+                ui,
+                "复制",
+                if selection.is_empty() {
+                    words
+                } else {
+                    selection
+                },
+            );
+            if ui.button("恢复适应窗口").clicked() {
+                self.zoom = 1.;
+                self.pan = Vec2::ZERO;
+                ui.close_menu();
+            }
+        });
         if response.hovered() && !button.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::Text);
         }
-        if (response.clicked() || response.dragged())
+        if (response.clicked() || response.dragged_by(PointerButton::Primary))
             && let Some(pos) = response.interact_pointer_pos()
         {
             if response.drag_started() || response.clicked() {
@@ -250,7 +262,8 @@ impl App {
                     bounds.min.y = ui.cursor().top();
                 }
                 let (left, right, bar) = columns(bounds);
-                self.reader.preview(ui, left, &mut self.selection_text);
+                self.reader
+                    .preview(ui, left, &mut self.selection_text, &self.words);
                 ui.painter().rect_stroke(
                     right,
                     0.,
@@ -297,6 +310,11 @@ impl App {
                                     .take(range.len())
                                     .collect();
                             }
+                            edit.response.context_menu(|ui| {
+                                if copy_item(ui, "复制", self.source()) {
+                                    self.reader.copied = true;
+                                }
+                            });
                         });
                 });
                 let hint = if self.busy || self.reader.error {
@@ -362,7 +380,10 @@ impl App {
                             .id_salt("translated")
                             .max_height(220.)
                             .show(ui, |ui| {
-                                ui.add(Label::new(&self.translated).selectable(true));
+                                ui.add(Label::new(&self.translated).selectable(true))
+                                    .context_menu(|ui| {
+                                        copy_item(ui, "复制译文", &self.translated);
+                                    });
                             });
                         if ui.button("复制译文").clicked() {
                             ctx.copy_text(self.translated.clone());
@@ -467,7 +488,8 @@ fn photo_click() {
                 ..Default::default()
             },
             |ctx| {
-                CentralPanel::default().show(ctx, |ui| reader.preview(ui, left, &mut selected));
+                CentralPanel::default()
+                    .show(ctx, |ui| reader.preview(ui, left, &mut selected, &expected));
             },
         );
         assert!(reader.zoom > 1.5);
@@ -490,7 +512,8 @@ fn photo_click() {
                     ..Default::default()
                 },
                 |ctx| {
-                    CentralPanel::default().show(ctx, |ui| reader.preview(ui, left, &mut selected));
+                    CentralPanel::default()
+                        .show(ctx, |ui| reader.preview(ui, left, &mut selected, &expected));
                 },
             );
         }
@@ -514,7 +537,8 @@ fn photo_click() {
                     ..Default::default()
                 },
                 |ctx| {
-                    CentralPanel::default().show(ctx, |ui| reader.preview(ui, left, &mut selected));
+                    CentralPanel::default()
+                        .show(ctx, |ui| reader.preview(ui, left, &mut selected, &expected));
                 },
             );
         }
@@ -522,7 +546,58 @@ fn photo_click() {
         assert!(
             !selected.trim().is_empty() && expected.contains(&selected) && selected != expected
         );
+        let before = selected.clone();
+        let zoom = reader.zoom;
+        let anchor = left.center();
+        let mut copied = Vec::new();
+        for (point, button) in [
+            (anchor, PointerButton::Secondary),
+            (anchor + vec2(14., 14.), PointerButton::Primary),
+        ] {
+            for pressed in [None, Some(true), Some(false)] {
+                let mut events = vec![egui::Event::PointerMoved(point)];
+                if let Some(pressed) = pressed {
+                    events.push(egui::Event::PointerButton {
+                        pos: point,
+                        button,
+                        pressed,
+                        modifiers: Default::default(),
+                    });
+                }
+                let output = ctx.run(
+                    RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default()
+                            .show(ctx, |ui| reader.preview(ui, left, &mut selected, &expected));
+                    },
+                );
+                for command in output.platform_output.commands {
+                    if let egui::OutputCommand::CopyText(value) = command {
+                        copied.push(value);
+                    }
+                }
+            }
+        }
+        assert_eq!(reader.zoom, zoom);
+        assert_eq!(selected, before);
+        assert_eq!(copied, [before]);
     }
+}
+
+fn copy_item(ui: &mut Ui, label: &str, text: &str) -> bool {
+    if ui
+        .add_enabled(!text.is_empty(), Button::new(label))
+        .clicked()
+    {
+        ui.ctx().copy_text(text.to_owned());
+        ui.close_menu();
+        return true;
+    }
+    false
 }
 
 #[test]

@@ -28,6 +28,19 @@ jobs:
             native-${{ matrix.os }}-
       - run: cargo build --release --locked
       - run: cargo test --release --locked
+      - name: Windows idle memory
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process ./target/release/pinlite.exe -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $app.Refresh()
+            if ($app.HasExited) { throw "Tray exited early" }
+            "Idle working set KiB = $([math]::Round($app.WorkingSet64 / 1KB)), private KiB = $([math]::Round($app.PrivateMemorySize64 / 1KB))"
+          } finally {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+          }
       - name: Synthetic media
         shell: bash
         run: |

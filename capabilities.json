@@ -1,6 +1,6 @@
 {
   "name": "PinLite",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "repository": "https://github.com/ikcv/PinLite",
   "license": "LicenseRef-MITNC-1.0",
   "release": "https://github.com/ikcv/PinLite/releases/latest",
@@ -12,6 +12,8 @@
   "gui": [
     "primary display region capture",
     "floating image pins",
+    "native Windows pin menu with copy image",
+    "Windows and Linux OCR context menu copy",
     "system tray or menu bar",
     "save dialog",
     "adjustable opacity",

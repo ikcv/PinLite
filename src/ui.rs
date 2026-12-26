@@ -73,6 +73,7 @@ enum SaveTask {
     Recording(std::path::PathBuf),
 }
 struct App {
+    wake: Arc<std::sync::OnceLock<Context>>,
     _tray: Option<tray::Host>,
     tray_active: bool,
     reader: reader::Reader,
@@ -146,8 +147,8 @@ fn paste() -> Result<RgbaImage> {
         .context("No clipboard image")
 }
 impl App {
-    fn new(ctx: &Context) -> Self {
-        ctx.set_visuals(Visuals::light());
+    fn new() -> Self {
+        let wake = Arc::new(std::sync::OnceLock::<Context>::new());
         let (tx, rx) = mpsc::channel();
         let manager = GlobalHotKeyManager::new().ok();
         let mut ids = vec![];
@@ -161,7 +162,7 @@ impl App {
             }
         }
         let out = tx.clone();
-        let context = ctx.clone();
+        let context = wake.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let active_key = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
         let direct = cancel.clone();
@@ -174,37 +175,31 @@ impl App {
                 if stop_now {
                     direct.store(true, Ordering::Release);
                 }
-                send(&out, &context, Event::Key(if stop_now { 5 } else { *k }));
+                let _ = out.send(Event::Key(if stop_now { 5 } else { *k }));
+                if let Some(ctx) = context.get() {
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
             }
         }));
         let out = tx.clone();
-        let context = ctx.clone();
+        let context = wake.clone();
         let signal = cancel.clone();
         let host = tray::start(
             Arc::new(move |k| {
                 if k == 5 {
                     signal.store(true, Ordering::Release);
                 }
-                send(&out, &context, Event::Key(k))
+                let _ = out.send(Event::Key(k));
+                if let Some(ctx) = context.get() {
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
             }),
             &missing,
         )
         .ok();
         let fallback = host.is_none();
-        fonts(ctx);
-        ctx.style_mut(|s| {
-            s.spacing.button_padding = vec2(12., 7.);
-            s.spacing.item_spacing = vec2(8., 8.);
-            s.visuals.selection.bg_fill = Color32::from_rgb(177, 214, 255);
-            s.visuals.selection.stroke.color = Color32::BLACK;
-            s.visuals.widgets.inactive.bg_fill = Color32::from_gray(238);
-            s.visuals.widgets.inactive.weak_bg_fill = Color32::from_gray(238);
-            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(217, 234, 255);
-            s.visuals.window_fill = Color32::WHITE;
-            s.visuals.override_text_color = Some(Color32::from_gray(28));
-            s.visuals.window_corner_radius = CornerRadius::same(12);
-        });
         Self {
+            wake,
             _tray: host,
             tray_active: false,
             reader: Default::default(),
@@ -239,21 +234,76 @@ impl App {
             saving: None,
         }
     }
+    fn attach(self, ctx: &Context) -> Self {
+        let _ = self.wake.set(ctx.clone());
+        ctx.set_visuals(Visuals::light());
+        fonts(ctx);
+        ctx.style_mut(|s| {
+            s.spacing.button_padding = vec2(12., 7.);
+            s.spacing.item_spacing = vec2(8., 8.);
+            s.visuals.selection.bg_fill = Color32::from_rgb(177, 214, 255);
+            s.visuals.selection.stroke.color = Color32::BLACK;
+            s.visuals.widgets.inactive.bg_fill = Color32::from_gray(238);
+            s.visuals.widgets.inactive.weak_bg_fill = Color32::from_gray(238);
+            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(217, 234, 255);
+            s.visuals.window_fill = Color32::WHITE;
+            s.visuals.override_text_color = Some(Color32::from_gray(28));
+            s.visuals.window_corner_radius = CornerRadius::same(12);
+        });
+        self
+    }
+
+    // Tray and global hotkeys use hidden HWNDs on this same thread.
+    // Keep their registrations and deliver the first action to the renderer.
+    #[cfg(windows)]
+    fn wait_for_action(&self) -> Result<bool> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        if self.fallback {
+            return Ok(true);
+        }
+        loop {
+            while let Ok(event) = self.rx.try_recv() {
+                match event {
+                    Event::Key(tray::QUIT) => return Ok(false),
+                    Event::Key(tray::CLEAR | 5) => continue,
+                    first => {
+                        self.tx
+                            .send(first)
+                            .map_err(|_| anyhow::anyhow!("UI queue closed"))?;
+                        return Ok(true);
+                    }
+                }
+            }
+            unsafe {
+                let mut msg = MSG::default();
+                match GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) {
+                    -1 => return Err(std::io::Error::last_os_error().into()),
+                    0 => return Ok(false),
+                    _ => {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+            }
+        }
+    }
     fn pin(&mut self, ctx: &Context, img: RgbaImage) {
         self.counter += 1;
         let id = ViewportId::from_hash_of(("pin", self.counter));
         let (w, h) = img.dimensions();
         let max = ctx.input(|i| i.max_texture_side) as u32;
+        let thumb;
         let display = if w.max(h) > max {
-            image::imageops::thumbnail(&img, max, max)
+            thumb = image::imageops::thumbnail(&img, max, max);
+            &thumb
         } else {
-            img.clone()
+            &img
         };
         let texture = ctx.load_texture(
             format!("pin{}", self.counter),
             ColorImage::from_rgba_unmultiplied(
                 [display.width() as _, display.height() as _],
-                &display,
+                display,
             ),
             TextureOptions::LINEAR,
         );
@@ -717,6 +767,13 @@ impl App {
     }
     fn pins(&mut self, ctx: &Context) {
         let mut choice = None;
+        #[cfg(windows)]
+        if let Some((id, _, false)) = self.popup
+            && let Ok(command) = native_pin_menu(id)
+        {
+            self.popup = None;
+            choice = command.map(|index| (id, index));
+        }
         if let Some((id, position, seen)) = self.popup {
             if self.pins.iter().any(|p| p.id == id) {
                 let mut dismiss = false;
@@ -1084,6 +1141,10 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().close_requested()) {
             if !self.fallback || self.stop.is_some() {
                 ctx.send_viewport_cmd(Cmd::CancelClose);
+                self.reader = Default::default();
+                self.words = String::new();
+                self.selection_text = String::new();
+                self.translated = String::new();
                 self.panel(ctx, false);
             }
             if self.fallback {
@@ -1168,6 +1229,12 @@ impl eframe::App for App {
     }
 }
 pub fn run() -> Result<()> {
+    #[cfg(windows)]
+    let app = App::new();
+    #[cfg(windows)]
+    if !app.wait_for_action()? {
+        return Ok(());
+    }
     let viewport = ViewportBuilder::default();
     #[cfg(windows)]
     let viewport = viewport.with_position(PARKED);
@@ -1189,13 +1256,17 @@ pub fn run() -> Result<()> {
     eframe::run_native(
         "PinLite",
         opts,
-        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
+        Box::new(move |cc| {
+            #[cfg(not(windows))]
+            let app = App::new();
+            Ok(Box::new(app.attach(&cc.egui_ctx)))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 #[cfg(windows)]
-fn window_alpha(id: ViewportId, alpha: u8) -> bool {
+fn pin_hwnd(id: ViewportId) -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let title: Vec<u16> = format!("PinLite-{}-{:?}", std::process::id(), id)
         .encode_utf16()
@@ -1209,8 +1280,60 @@ fn window_alpha(id: ViewportId, alpha: u8) -> bool {
             || GetWindowThreadProcessId(hwnd, &mut owner) == 0
             || owner != std::process::id()
         {
-            return false;
+            return None;
         }
+        Some(hwnd)
+    }
+}
+
+// A dismissed menu is successful. Only setup errors need the viewport fallback.
+#[cfg(windows)]
+fn native_pin_menu(id: ViewportId) -> Result<Option<usize>, ()> {
+    use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::*};
+    let hwnd = pin_hwnd(id).ok_or(())?;
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            return Err(());
+        }
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return Err(());
+        }
+        for (i, &(label, key)) in PIN_MENU.iter().enumerate() {
+            let title: Vec<u16> = format!("{label}\t{key}")
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            if AppendMenuW(menu, MF_STRING, i + 1, title.as_ptr()) == 0 {
+                DestroyMenu(menu);
+                return Err(());
+            }
+        }
+        SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            std::ptr::null(),
+        );
+        DestroyMenu(menu);
+        Ok((cmd as usize)
+            .checked_sub(1)
+            .filter(|&i| i < PIN_MENU.len()))
+    }
+}
+
+#[cfg(windows)]
+fn window_alpha(id: ViewportId, alpha: u8) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let Some(hwnd) = pin_hwnd(id) else {
+        return false;
+    };
+    unsafe {
         let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
         SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
         SetLayeredWindowAttributes(hwnd, 0, (alpha as f32 * 2.55).round() as u8, LWA_ALPHA) != 0
