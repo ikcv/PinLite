@@ -1,6 +1,6 @@
 [package]
 name = "pinlite"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/ikcv/PinLite"
@@ -23,6 +23,15 @@ ureq = {version="3",default-features=false,features=["json","rustls"]}
 fxtranslate = {version="=0.5.1",features=["discovery"]}
 sha2 = "0.10"
 directories = "6"
+tempfile = "3"
+rfd = "=0.15.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61", features=["Win32_UI_WindowsAndMessaging","Win32_Foundation"]}
+tray-icon = "=0.21.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = {version="=0.3.1", features=["blocking"]}
 
 [profile.dev]
 debug = 0

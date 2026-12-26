@@ -18,6 +18,8 @@
 - [Apple native application](https://github.com/ikcv/PinLite/tree/main/macos): AppKit, VisionKit, ScreenCaptureKit, Apple Translation and a Rust core.
 - [Windows and Linux translation](https://github.com/ikcv/PinLite/blob/main/src/translate.rs): offline Mozilla models, confirmed MyMemory online requests, or a local LibreTranslate server.
 
+- [Windows/Linux system tray](https://github.com/ikcv/PinLite/blob/main/src/tray.rs)
+- [Save dialogs](https://github.com/ikcv/PinLite/blob/main/src/save.rs)
 - [UI, selection and hotkeys](https://github.com/ikcv/PinLite/blob/main/src/ui.rs)
 - [Capture worker](https://github.com/ikcv/PinLite/blob/main/src/capture.rs)
 - [Scroll overlap](https://github.com/ikcv/PinLite/blob/main/src/scroll.rs)

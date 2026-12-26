@@ -44,12 +44,6 @@ fn filename(ext: &str) -> Result<PathBuf> {
         ext
     )))
 }
-pub fn save(im: &RgbaImage) -> Result<PathBuf> {
-    let path = filename("png")?;
-    let mut file = std::fs::File::create_new(&path)?;
-    im.write_to(&mut file, image::ImageFormat::Png)?;
-    Ok(path)
-}
 pub enum Output {
     Image(RgbaImage),
     Saved(PathBuf),

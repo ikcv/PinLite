@@ -1,9 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod capture;
 mod media;
+mod save;
 mod scroll;
 mod text;
 mod translate;
+mod tray;
 mod ui;
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);

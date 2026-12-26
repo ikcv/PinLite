@@ -18,7 +18,7 @@ Extract the whole archive before launching. On macOS 15+ (Apple Silicon) move `P
 
 ## Capture controls
 
-Use the Mac menu bar or the Windows/Linux window buttons or **Ctrl + Alt** (Control + Option on Mac) and the letter below. If a key is unavailable, close any other app using it or use the buttons. Windows and Linux target the primary display. Mac supports a region on any one display.
+Use the Mac menu bar or the Windows/Linux tray menu or **Ctrl + Alt** (Control + Option on Mac) and the letter below. If a key is unavailable, close any other app using it or use the menu. Windows and Linux target the primary display. Mac supports a region on any one display.
 
 | Key | Action |
 | --- | --- |
@@ -33,7 +33,7 @@ Escape cancels selection. The following recording limits apply to Windows and Li
 
 On Mac, use the menu bar icon. MP4 targets 30 fps, GIF targets 12 fps with a 1280 px cap. Choose the destination in the save dialog. Use Command + T on a pin to select text on the image or in the editor and translate via Apple. Local language pairs are used on macOS 26+ when available. Other cases use Apple's translation panel.
 
-Drag a pin to move it. Scroll over it to zoom, double-click to dismiss, or right-click to copy, save, toggle opacity or read text. On Windows and Linux, PNG and finished recordings go in **Pictures/PinLite**, falling back to the home folder if Pictures is unavailable. Closing a pin discards unsaved content.
+Drag a pin to move it. Scroll over it to zoom, double-click to dismiss, or right-click to copy, save, toggle opacity or read text. Windows and Linux show a frozen preview with pixel measurements during selection. Use Ctrl+wheel for opacity (15–100%), Ctrl+C to copy, Ctrl+T for OCR and Ctrl+S to save PNG. GIF and MP4 prompt for a destination on stop. Cancelling keeps the recording in **Pictures/PinLite** (home directory fallback). Close the text panel to return to the tray and choose Exit from the tray to quit. Linux uses StatusNotifierItem with a panel fallback, XDG Desktop Portal for file dialogs and a Chinese font such as Noto Sans CJK for Chinese labels. Closing a pin discards unsaved content.
 
 ## Text and privacy
 
