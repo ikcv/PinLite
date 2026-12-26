@@ -41,6 +41,8 @@ xattr -dr com.apple.quarantine "/Applications/PinLite.app"
 
 拖动贴图移动，滚轮缩放，双击关闭。右键可切换透明度、复制、保存 PNG 或识别文字。Windows 和 Linux 框选时显示主屏冻结画面与选区像素尺寸。右键「切换半透明」在 55% 与 100% 之间切换。按 Ctrl 滚动可细调 15%–100%。Ctrl+0 恢复原始大小，Ctrl+W 关闭贴图。Ctrl+C 复制、Ctrl+S 另存 PNG、Ctrl+T 识别文字。GIF 和 MP4 录完弹出另存为，取消时原文件保留在图片目录的 PinLite 子目录。关闭贴图前请先保存。
 
+同一用户只运行一个桌面实例。OCR 左图滚轮以鼠标位置缩放，右键恢复适配。Windows 和 Linux 支持中键拖动。长截图优先在右侧或左侧显示拼接预览。Windows 和 Linux 请在一侧留出至少 100 个逻辑像素；选区占满屏幕时不覆盖采集内容。录制时可点红色停止按钮、托盘「停止并完成」或按 Ctrl+Alt+S，也可以再按一次对应的 Ctrl+Alt+R、G 或 L。无空位时请用托盘或快捷键。
+
 ## OCR 和翻译
 
 **macOS** 在贴图上按 Command + T，直接在图片或右侧文本中选择文字，再复制或翻译。VisionKit 识别，Apple 翻译面板提供语言选择。macOS 26 及以上优先使用已安装的中英语言包。无需另装 OCR 和翻译服务。

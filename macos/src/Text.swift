@@ -55,10 +55,20 @@ private struct TranslateButton: View {
 
 // Letterboxing belongs to the container, never to the OCR coordinate space.
 @MainActor private final class TextPreview: NSView {
+    var zoom:CGFloat=1
+    var offset=NSPoint.zero
+    func magnify(_ factor:CGFloat,at point:NSPoint){
+        let next=max(0.25,min(12,zoom*factor))
+        let f=next/zoom
+        offset.x=(point.x-bounds.midX)*(1-f)+offset.x*f
+        offset.y=(point.y-bounds.midY)*(1-f)+offset.y*f
+        zoom=next;needsLayout=true;layoutSubtreeIfNeeded()
+    }
     let photo = NSImageView()
     let live = ImageAnalysisOverlayView()
     override init(frame: NSRect) {
         super.init(frame: frame)
+        clipsToBounds=true
         photo.imageScaling = .scaleAxesIndependently
         addSubview(photo)
         addSubview(live)
@@ -71,16 +81,32 @@ private struct TranslateButton: View {
         let fitWidth = bounds.width * size.height <= bounds.height * size.width
         let w = fitWidth ? bounds.width : bounds.height * size.width / size.height
         let h = fitWidth ? bounds.width * size.height / size.width : bounds.height
-        let rect = NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+        let dx=max(0,(w*zoom-bounds.width)/2),dy=max(0,(h*zoom-bounds.height)/2)
+        offset.x=min(dx,max(-dx,offset.x));offset.y=min(dy,max(-dy,offset.y))
+        let rect=NSRect(x:bounds.midX+offset.x-w*zoom/2,y:bounds.midY+offset.y-h*zoom/2,width:w*zoom,height:h*zoom)
         photo.frame = rect
         live.frame = rect
         live.setContentsRectNeedsUpdate()
     }
 }
 
+@MainActor private final class ReaderWindow:NSWindow {
+    weak var preview:TextPreview?
+    override func sendEvent(_ event:NSEvent){
+        if let v=preview,event.type == .scrollWheel || event.type == .rightMouseDown {
+            let pt=v.convert(event.locationInWindow,from:nil)
+            if v.bounds.contains(pt){
+                if event.type == .rightMouseDown {v.offset = .zero;v.magnify(1/v.zoom,at:NSPoint(x:v.bounds.midX,y:v.bounds.midY))}
+                else {v.magnify(exp(event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? 0.006:0.10)),at:pt)}
+                return
+            }
+        }
+        super.sendEvent(event)
+    }
+}
 @MainActor private var readers: [TextReader] = []
 @MainActor private final class TextReader: NSObject, NSWindowDelegate, ImageAnalysisOverlayViewDelegate, NSTextViewDelegate {
-    let window = NSWindow(contentRect: NSRect(x:0,y:0,width:860,height:520), styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+    let window = ReaderWindow(contentRect: NSRect(x:0,y:0,width:860,height:520), styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
     let preview = TextPreview(frame: .zero)
     var live: ImageAnalysisOverlayView { preview.live }
     let editor = NSTextView()
@@ -112,7 +138,7 @@ private struct TranslateButton: View {
         readers.removeAll { $0 === self }
     }
     func show(_ image:NSImage, translation:Bool,hidden:Bool=false) {
-        window.delegate = self; window.isReleasedWhenClosed = false
+        window.preview=preview;window.delegate = self; window.isReleasedWhenClosed = false
         window.title = "文字识别   ·   在图片或右侧文字中拖选"
         window.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+1); window.minSize = NSSize(width:780,height:330)
         let v = window.contentView!
@@ -179,6 +205,9 @@ private struct TranslateButton: View {
     portrait.layoutSubtreeIfNeeded()
     guard portrait.live.frame == NSRect(x:140,y:0,width:140,height:490),
           portrait.photo.frame == portrait.live.frame else {return false}
+    portrait.magnify(2,at:NSPoint(x:210,y:245))
+    guard portrait.live.frame==portrait.photo.frame,portrait.photo.frame.width==280 else{return false}
+    print("OCR zoom 2x aligned")
     print("OCR overlay: landscape, portrait and resize aligned")
     reader.editor.string=analysis.transcript
     let range=(analysis.transcript as NSString).range(of:"12345")

@@ -1,3 +1,5 @@
+#[path = "../../src/instance.rs"]
+mod instance;
 mod media;
 use std::{
     ffi::{c_char, CStr},
@@ -126,6 +128,16 @@ fn main() {
         });
     }
     let test = std::env::args().any(|a| a == "--self-test");
+    let _guard = if test {
+        None
+    } else {
+        let folder = std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME"))
+            .join("Library/Application Support/PinLite");
+        match instance::acquire(&folder).expect("PinLite instance lock") {
+            Some(file) => Some(file),
+            None => return,
+        }
+    };
     std::process::exit(unsafe { app_run(test) })
 }
 #[cfg(test)]

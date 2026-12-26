@@ -39,6 +39,7 @@ const KEYS: [Code; 6] = [
 enum Event {
     Job(Result<Output>),
     Status(String),
+    Preview(RgbaImage),
     Key(usize),
 }
 const PIN_MENU: [(&str, &str); 7] = [
@@ -81,7 +82,11 @@ struct App {
     visible: bool,
     pending: Option<(usize, std::time::Instant)>,
     quit: bool,
-    bar: Option<Pos2>,
+    bar: Option<Rect>,
+    preview_slot: Option<Rect>,
+    preview_texture: Option<TextureHandle>,
+    cancel: Arc<AtomicBool>,
+    active_key: Arc<std::sync::atomic::AtomicUsize>,
     _manager: Option<GlobalHotKeyManager>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -157,17 +162,31 @@ impl App {
         }
         let out = tx.clone();
         let context = ctx.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let active_key = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let direct = cancel.clone();
+        let active = active_key.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state() == HotKeyState::Pressed
                 && let Some((_, k)) = ids.iter().find(|x| x.0 == e.id())
             {
-                send(&out, &context, Event::Key(*k));
+                let stop_now = *k == 5 || active.load(Ordering::Acquire) == *k;
+                if stop_now {
+                    direct.store(true, Ordering::Release);
+                }
+                send(&out, &context, Event::Key(if stop_now { 5 } else { *k }));
             }
         }));
         let out = tx.clone();
         let context = ctx.clone();
+        let signal = cancel.clone();
         let host = tray::start(
-            Arc::new(move |k| send(&out, &context, Event::Key(k))),
+            Arc::new(move |k| {
+                if k == 5 {
+                    signal.store(true, Ordering::Release);
+                }
+                send(&out, &context, Event::Key(k))
+            }),
             &missing,
         )
         .ok();
@@ -196,6 +215,10 @@ impl App {
             pending: None,
             quit: false,
             bar: None,
+            preview_slot: None,
+            preview_texture: None,
+            cancel,
+            active_key,
             _manager: manager,
             tx,
             rx,
@@ -325,12 +348,12 @@ impl App {
             }
             _ => {}
         }
-        if k == 5 {
+        if k == 5 || k == self.active_key.load(Ordering::Acquire) {
             self.pending = None;
             self.region = None;
             if let Some(stop) = &self.stop {
                 stop.store(true, Ordering::Release);
-                self.info = "Finishing…".into();
+                self.info = "正在保存…".into();
             } else {
                 self.info = "Ready".into();
             }
@@ -435,35 +458,37 @@ impl App {
             return Ok(());
         }
         let absolute = r.translate(sel.screen.min.to_vec2());
-        let below = absolute.bottom() + 58. < sel.screen.bottom();
-        let above = absolute.top() - 58. > sel.screen.top();
-        self.bar = if self.fallback && (below || above) {
-            Some(pos2(
-                absolute.left().min(sel.screen.right() - 320.),
-                if below {
-                    absolute.bottom() + 6.
-                } else {
-                    absolute.top() - 54.
-                },
-            ))
-        } else {
-            None
-        };
+        (self.bar, self.preview_slot) = controls(sel.screen, absolute, mode == Mode::Scroll);
         ensure!(
             self.bar.is_some() || !self.hotkeys.contains("KeyS") || !self.fallback,
-            "请为停止按钮留出 60 像素"
+            "请留出停止按钮空间"
+        );
+        self.cancel.store(false, Ordering::Release);
+        self.active_key.store(
+            match mode {
+                Mode::Video => 3,
+                Mode::Gif => 2,
+                _ => 4,
+            },
+            Ordering::Release,
         );
         self.border = Some(absolute);
         self.live = false;
         self.busy = true;
         self.info = "Starting…".into();
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = self.cancel.clone();
         self.stop = Some(stop.clone());
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         thread::spawn(move || {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                capture::run(area, mode, stop, |s| send(&tx, &ctx, Event::Status(s)))
+                capture::run(
+                    area,
+                    mode,
+                    stop,
+                    |s| send(&tx, &ctx, Event::Status(s)),
+                    |im| send(&tx, &ctx, Event::Preview(im)),
+                )
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Capture worker failed")));
             send(&tx, &ctx, Event::Job(res));
@@ -975,6 +1000,16 @@ impl eframe::App for App {
                         self.info = e.to_string()
                     }
                 }
+                Event::Preview(im) => {
+                    self.preview_texture = Some(ctx.load_texture(
+                        "stitched-preview",
+                        ColorImage::from_rgba_unmultiplied(
+                            [im.width() as _, im.height() as _],
+                            &im,
+                        ),
+                        TextureOptions::LINEAR,
+                    ));
+                }
                 Event::Status(s) => {
                     self.live = true;
                     self.info = s;
@@ -985,6 +1020,9 @@ impl eframe::App for App {
                         self.border = None;
                         self.live = false;
                         self.bar = None;
+                        self.preview_slot = None;
+                        self.preview_texture = None;
+                        self.active_key.store(usize::MAX, Ordering::Release);
                     }
                     match res {
                         Ok(Output::Image(img)) => self.pin(ctx, img),
@@ -1064,12 +1102,51 @@ impl eframe::App for App {
         }
         if let Some(rect) = self.border {
             outline(ctx, rect, if self.live { RED } else { ORANGE });
-            if let Some(pos) = self.bar {
+            if let (Some(slot), Some(texture)) = (self.preview_slot, &self.preview_texture) {
+                let b = ViewportBuilder::default()
+                    .with_title("长截图预览")
+                    .with_inner_size(slot.size())
+                    .with_position(slot.min)
+                    .with_decorations(false)
+                    .with_always_on_top()
+                    .with_taskbar(false)
+                    .with_active(false)
+                    .with_mouse_passthrough(true)
+                    .with_resizable(false);
+                ctx.show_viewport_immediate(
+                    ViewportId::from_hash_of("stitch-preview"),
+                    b,
+                    |c, _| {
+                        let p = c.layer_painter(LayerId::background());
+                        let screen = c.screen_rect();
+                        p.rect_filled(screen, 0., INK);
+                        let s = texture.size_vec2();
+                        let fit = ((screen.width() - 8.) / s.x).min((screen.height() - 8.) / s.y);
+                        p.image(
+                            texture.id(),
+                            Rect::from_center_size(screen.center(), s * fit),
+                            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                            Color32::WHITE,
+                        );
+                    },
+                );
+            }
+            ctx.request_repaint_after(Duration::from_millis(200));
+            if let Some(bar) = self.bar {
                 let mut stop = false;
-                toolbar(ctx, pos, vec2(320., 46.), |ui| {
-                    stop = ui.button("停止   Ctrl+Alt+S").clicked()
+                toolbar(ctx, bar.min, bar.size(), |ui| {
+                    let label = if bar.width() >= 204. {
+                        "停止   Ctrl+Alt+S"
+                    } else {
+                        "停止"
+                    };
+                    stop = ui
+                        .add(Button::new(RichText::new(label).color(Color32::WHITE)).fill(RED))
+                        .clicked()
                         || ui.input(|i| i.viewport().close_requested());
-                    ui.colored_label(RED, &self.info);
+                    if bar.width() >= 204. {
+                        ui.label(&self.info);
+                    }
                 });
                 if stop {
                     let _ = self.key(ctx, 5);
@@ -1157,5 +1234,70 @@ fn preview_and_png_preserve_rgb() {
     let decoded = image::load_from_memory(bytes.get_ref()).unwrap().to_rgba8();
     for (x, y, p) in decoded.enumerate_pixels() {
         assert_eq!(p.0, [(x + 5) as u8 * 3, (y + 7) as u8 * 3, 255, 255]);
+    }
+}
+
+fn controls(screen: Rect, area: Rect, scroll: bool) -> (Option<Rect>, Option<Rect>) {
+    let left = area.left() - screen.left();
+    let right = screen.right() - area.right();
+    let room = left.max(right) - 12.;
+    let width = room.min(192.);
+    let x = if right >= left {
+        area.right() + 6.
+    } else {
+        area.left() - width - 6.
+    };
+    let top = area.top().min(screen.bottom() - 60.);
+    if room >= 80. && scroll {
+        let h = (screen.height() - 68.).min(408.);
+        let y = top.min(screen.bottom() - h - 58.);
+        return (
+            Some(Rect::from_min_size(pos2(x, y + h + 4.), vec2(width, 50.))),
+            Some(Rect::from_min_size(pos2(x, y), vec2(width, h))),
+        );
+    }
+    let w = screen.width().min(280.);
+    let xbar = area.left().min(screen.right() - w);
+    let y = if screen.bottom() - area.bottom() >= 58. {
+        Some(area.bottom() + 6.)
+    } else if area.top() - screen.top() >= 58. {
+        Some(area.top() - 56.)
+    } else {
+        None
+    };
+    if let Some(y) = y {
+        let bar = Rect::from_min_size(pos2(xbar, y), vec2(w, 50.));
+        let free = (area.top() - screen.top()).max(screen.bottom() - area.bottom());
+        let preview = if scroll && free >= 150. {
+            let h = (free - 68.).min(320.);
+            let y = if area.top() - screen.top() >= screen.bottom() - area.bottom() {
+                screen.top() + 4.
+            } else {
+                screen.bottom() - h - 4.
+            };
+            Some(Rect::from_min_size(pos2(xbar, y), vec2(w, h)))
+        } else {
+            None
+        };
+        return (Some(bar), preview);
+    }
+    if room >= 80. {
+        return (
+            Some(Rect::from_min_size(pos2(x, top), vec2(width, 50.))),
+            None,
+        );
+    }
+    (None, None)
+}
+#[test]
+fn side_preview_stays_outside_capture() {
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
+    for x in [10., 700.] {
+        let r = Rect::from_min_size(pos2(x, 250.), vec2(550., 500.));
+        let (bar, pic) = controls(screen, r, true);
+        for control in [bar.unwrap(), pic.unwrap()] {
+            assert!(screen.contains_rect(control) && !control.intersects(r));
+        }
+        assert!(!bar.unwrap().intersects(pic.unwrap()));
     }
 }

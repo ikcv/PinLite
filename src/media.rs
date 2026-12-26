@@ -39,7 +39,8 @@ impl Movie {
             return Ok(Self::Gif(g));
         }
         let mut cfg = EncoderConfig::baseline(w as usize, h as usize);
-        cfg.gop_size = 30;
+        cfg.qp = 29;
+        cfg.gop_size = 45;
         cfg.framerate = 15.;
         let enc = Encoder::new(cfg).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let writer = Mp4Writer::write_start(

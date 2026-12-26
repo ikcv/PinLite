@@ -202,10 +202,42 @@ private struct Page {
 @MainActor private final class Session:NSObject,SCRecordingOutputDelegate,SCStreamDelegate {
     let mode:Int
     var selectors=[Selector]()
+    var strip:NSPanel?
+    func preview(_ rect:CGRect,on screen:NSScreen){
+        let r=RecordingOutline.frameFor(rect,on:screen.frame)
+        let safe=screen.visibleFrame
+        let left=r.minX-safe.minX,right=safe.maxX-r.maxX
+        let width=min(192,max(90,max(left,right)-12))
+        let height=min(410,safe.height-20)
+        let x=right>=left ? min(r.maxX+6,safe.maxX-width-4):max(safe.minX+4,r.minX-width-6)
+        let y=max(safe.minY+4,min(safe.maxY-height-4,r.maxY-height))
+        let panel=NSPanel(contentRect:NSRect(x:x,y:y,width:width,height:height),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        panel.level = .statusBar;panel.ignoresMouseEvents=true;panel.hidesOnDeactivate=false;panel.isReleasedWhenClosed=false
+        panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary]
+        panel.backgroundColor = .darkGray
+        let view=NSImageView(frame:panel.contentView!.bounds)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        panel.contentView=view;strip=panel;panel.orderFrontRegardless()
+    }
+    func updatePreview(_ width:Int){
+        guard let view=strip?.contentView as? NSImageView else{return}
+        let height=combined.count/(width*4)
+        let scale=min(1,368.0/Double(width),800.0/Double(height))
+        let w=max(1,Int(Double(width)*scale)),h=max(1,Int(Double(height)*scale))
+        guard let c=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:0x2002),let out=c.data?.assumingMemoryBound(to:UInt32.self) else{return}
+        combined.withUnsafeBytes { raw in
+            let bytes=raw.bindMemory(to:UInt32.self)
+            for y in 0..<h {
+                let row=y*(height-1)/max(1,h-1)*width
+                for x in 0..<w {out[y*w+x]=bytes[row+x*(width-1)/max(1,w-1)]}
+            }
+        }
+        if let image=c.makeImage(){view.image=NSImage(cgImage:image,size:.zero)}
+    }
     var outline:RecordingOutline?
     var controls:NSPanel?
     var pending:(NSScreen,CGRect)?
-    func hideOutline(){pending=nil;controls?.close();controls=nil;outline?.close();outline=nil}
+    func hideOutline(){strip?.close();strip=nil;pending=nil;controls?.close();controls=nil;outline?.close();outline=nil}
     func waitForStart(_ screen:NSScreen,_ rect:CGRect){
         pending=(screen,rect)
         let area=RecordingOutline.frameFor(rect,on:screen.frame)
@@ -277,6 +309,7 @@ private struct Page {
         clear();previous?.activate(options:[])
         outline=RecordingOutline(rect,on:screen.frame)
         outline?.orderFrontRegardless()
+        if mode==2 {preview(rect,on:screen)}
         if mode==1 {status("待录制");waitForStart(screen,rect);return}
         beginCapture(screen,rect)
     }
@@ -290,7 +323,9 @@ private struct Page {
                 let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
                 guard current === self,let display=content.displays.first(where:{$0.displayID==id}) else{finish("找不到所选显示器");return}
                 let borderID=outline?.windowNumber
-                let excluded=content.windows.filter { Int($0.windowID)==borderID }
+                let previewID=strip?.windowNumber
+                let excluded=content.windows.filter { Int($0.windowID)==borderID || Int($0.windowID)==previewID }
+                if let id=previewID,!excluded.contains(where:{Int($0.windowID)==id}){strip?.close();strip=nil}
                 let filter=SCContentFilter(display:display,excludingWindows:excluded)
                 let config=SCStreamConfiguration()
                 config.sourceRect=rect
@@ -332,6 +367,7 @@ private struct Page {
             if combined.count+page.w*d*4>240_000_000 {return false}
             page.merge(&combined,by:d)
         }else{combined=page.bytes;outline?.recording()}
+        updatePreview(page.w)
         last=page;count+=1;status("长图 \(count) · \(combined.count/(4*page.w)) px")
         return true
     }

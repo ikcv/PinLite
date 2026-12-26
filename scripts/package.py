@@ -52,21 +52,33 @@ with tempfile.TemporaryDirectory() as temp:
         app=root/'PinLite.app'
         (app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
             CFBundleExecutable='pinlite',CFBundleName='PinLite',CFBundleIdentifier='io.github.ikcv.pinlite',
-            CFBundlePackageType='APPL',CFBundleVersion=version,CFBundleShortVersionString=version,
+            CFBundleIconFile='PinLite.icns',CFBundlePackageType='APPL',CFBundleVersion=version,CFBundleShortVersionString=version,
             NSHighResolutionCapable=True,LSUIElement=True,LSMinimumSystemVersion="15.0",NSPrincipalClass='NSApplication')))
+        resources=app/'Contents/Resources'
+        resources.mkdir(exist_ok=True)
+        shutil.copyfile('assets/PinLite.icns',resources/'PinLite.icns')
         subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
         subprocess.run(['codesign','--verify','--strict','--deep',str(app)],check=True)
     if target.startswith('linux'):
         archive=out/(name+'.tar.gz')
-        with tarfile.open(archive,'w:gz') as f:
+        raw=Path(temp)/'PinLite.tar'
+        with tarfile.open(raw,'w') as f:
             def clean(t):
                 t.uid=t.gid=0
                 t.uname=t.gname='root'
                 return t
             f.add(root,arcname=root.name,filter=clean)
+        packed=Path(temp)/'packed.gz'
+        subprocess.run(['7zz','a','-tgzip','-mx=9',str(packed),str(raw)],check=True,stdout=subprocess.DEVNULL)
+        shutil.copyfile(packed,archive)
+    elif win:
+        archive=out/(name+'.zip')
+        packed=Path(temp)/'packed.zip'
+        subprocess.run(['7zz','a','-tzip','-mm=Deflate','-mx=9',str(packed),root.name],cwd=temp,check=True,stdout=subprocess.DEVNULL)
+        shutil.copyfile(packed,archive)
     else:
         archive=out/(name+'.zip')
-        with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as f:
+        with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as f:
             for p in sorted(root.rglob('*')):
                 if p.is_file():f.write(p,p.relative_to(root.parent))
     print(hashlib.sha256(archive.read_bytes()).hexdigest(),archive)

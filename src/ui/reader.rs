@@ -9,6 +9,8 @@ pub(super) struct Reader {
     pub auto: bool,
     from_photo: bool,
     anchor: Option<Pos2>,
+    zoom: f32,
+    pan: Vec2,
     selected: Vec<(usize, f32, f32)>,
     highlight: bool,
     copied: bool,
@@ -63,7 +65,33 @@ impl Reader {
     }
     fn preview(&mut self, ui: &mut Ui, bounds: Rect, selection: &mut String) {
         let Some(photo) = &self.photo else { return };
-        let dst = fit(bounds, self.original);
+        let base = fit(bounds, self.original);
+        if self.zoom == 0. {
+            self.zoom = 1.;
+        }
+        if let Some(mouse) = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|m| bounds.contains(*m))
+        {
+            let delta = ui.input(|i| i.raw_scroll_delta.y);
+            if delta != 0. {
+                let next = (self.zoom * (delta * 0.005).exp()).clamp(0.25, 12.);
+                let offset = mouse - base.center();
+                self.pan = offset - (offset - self.pan) * (next / self.zoom);
+                self.zoom = next;
+            }
+            if ui.input(|i| i.pointer.middle_down()) {
+                self.pan += ui.input(|i| i.pointer.delta());
+            }
+            if ui.input(|i| i.pointer.secondary_clicked()) {
+                self.zoom = 1.;
+                self.pan = Vec2::ZERO;
+            }
+        }
+        let size = base.size() * self.zoom;
+        let limit = ((size - bounds.size()) * 0.5).max(Vec2::ZERO);
+        self.pan = self.pan.clamp(-limit, limit);
+        let dst = Rect::from_center_size(base.center() + self.pan, size);
         let unit = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
         let p = ui.painter_at(bounds);
         p.image(photo.id(), dst, unit, Color32::WHITE);
@@ -82,7 +110,11 @@ impl Reader {
             .collect();
         let control =
             Rect::from_center_size(bounds.right_bottom() - vec2(20., 20.), Vec2::splat(28.));
-        let response = ui.interact(dst, ui.id().with("photo"), Sense::click_and_drag());
+        let response = ui.interact(
+            dst.intersect(bounds),
+            ui.id().with("photo"),
+            Sense::click_and_drag(),
+        );
         let button = ui
             .interact(control, ui.id().with("live"), Sense::click())
             .on_hover_text("切换文字高亮");
@@ -419,6 +451,27 @@ fn photo_click() {
             .fold(Vec2::ZERO, |a, b| a + b)
             / 4.;
         let pos = dst.min + center / reader.original * dst.size();
+        reader.zoom = 1.;
+        reader.pan = Vec2::ZERO;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0., 90.),
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| reader.preview(ui, left, &mut selected));
+            },
+        );
+        assert!(reader.zoom > 1.5);
+        let pos = dst.center() + reader.pan + (pos - dst.center()) * reader.zoom;
         selected.clear();
         for pressed in [None, Some(true), Some(false)] {
             let mut events = vec![egui::Event::PointerMoved(pos)];

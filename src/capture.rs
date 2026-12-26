@@ -55,6 +55,7 @@ pub fn run(
     mode: Mode,
     stop: Arc<AtomicBool>,
     notify: impl Fn(String),
+    preview: impl Fn(RgbaImage),
 ) -> Result<Output> {
     let monitor = xcap::Monitor::all()?
         .into_iter()
@@ -81,7 +82,8 @@ pub fn run(
         let mut last = first;
         let mut pixels = last.as_raw().clone();
         let mut frames = 1;
-        notify("Scroll slowly · 1".into());
+        preview(mini(&pixels, w));
+        notify("长图 · 1".into());
         while !stop.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(360));
             if stop.load(Ordering::Acquire) {
@@ -94,7 +96,7 @@ pub fn run(
             }
             let d = offset(&last, &next, w as usize, h as usize);
             if d < 0 {
-                notify("Scroll back slightly".into());
+                notify("请回滚少许".into());
                 continue;
             }
             if d == 0 {
@@ -107,7 +109,8 @@ pub fn run(
             pixels.extend_from_slice(&next.as_raw()[next.len() - bytes..]);
             last = next;
             frames += 1;
-            notify(format!("Scroll · {frames}"));
+            preview(mini(&pixels, w));
+            notify(format!("长图 · {frames}"));
         }
         return Ok(Output::Image(
             RgbaImage::from_raw(w, (pixels.len() / 4 / w as usize) as u32, pixels)
@@ -116,6 +119,17 @@ pub fn run(
     }
     let gif = mode == Mode::Gif;
     let path = filename(if gif { "gif" } else { "mp4" })?;
+    record(first, gif, path, stop, grab, notify)
+}
+fn record(
+    first: RgbaImage,
+    gif: bool,
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+    grab: impl Fn() -> Result<RgbaImage>,
+    notify: impl Fn(String),
+) -> Result<Output> {
+    let (w, h) = first.dimensions();
     let tmp = path.with_extension("part");
     let scale = ((if gif { 1024.0 } else { 1600.0 }) / w.max(h) as f64).min(1.);
     let (tw, th) = (
@@ -134,7 +148,7 @@ pub fn run(
     let mut stamp = start;
     let mut frame = convert(first);
     let step = Duration::from_millis(if gif { 83 } else { 66 });
-    notify("Recording".into());
+    notify("录制中".into());
     loop {
         thread::sleep(step.saturating_sub(stamp.elapsed()));
         let done = stop.load(Ordering::Acquire);
@@ -151,9 +165,62 @@ pub fn run(
             }
             None => break,
         }
-        notify(format!("Recording · {}s", start.elapsed().as_secs()));
+        notify(format!("录制中 · {}s", start.elapsed().as_secs()));
     }
     movie.finish()?;
     std::fs::rename(tmp, &path)?;
     Ok(Output::Saved(path))
+}
+
+// Sample the stitched buffer directly, without copying a full long image.
+fn mini(data: &[u8], width: u32) -> RgbaImage {
+    let height = (data.len() / 4 / width as usize) as u32;
+    let ratio = (184. / width as f32).min(400. / height as f32).min(1.);
+    let w = ((width as f32 * ratio) as u32).max(1);
+    let h = ((height as f32 * ratio) as u32).max(1);
+    RgbaImage::from_fn(w, h, |x, y| {
+        let sx = x * (width - 1) / (w - 1).max(1);
+        let sy = y * (height - 1) / (h - 1).max(1);
+        let i = ((sy * width + sx) * 4) as usize;
+        image::Rgba(data[i..i + 4].try_into().unwrap())
+    })
+}
+#[test]
+fn preview_includes_last_row() {
+    let mut pixels = vec![0; 400 * 1000 * 4];
+    pixels[399600 * 4..].fill(255);
+    let thumb = mini(&pixels, 400);
+    assert_eq!(thumb.dimensions(), (160, 400));
+    assert_eq!(thumb.get_pixel(0, 399).0, [255; 4]);
+}
+
+#[test]
+fn stop_finalizes_video() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.mp4");
+    let stop = Arc::new(AtomicBool::new(false));
+    let signal = stop.clone();
+    let count = std::cell::Cell::new(0);
+    let frame = || RgbaImage::from_pixel(160, 96, image::Rgba([20, 70, 200, 255]));
+    record(
+        frame(),
+        false,
+        path.clone(),
+        stop,
+        || {
+            count.set(count.get() + 1);
+            if count.get() == 2 {
+                signal.store(true, Ordering::Release);
+            }
+            ensure!(count.get() < 5, "stop was ignored");
+            Ok(frame())
+        },
+        |_| {},
+    )?;
+    assert!(!path.with_extension("part").exists());
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let r = mp4::Mp4Reader::read_header(file, len)?;
+    assert_eq!(r.sample_count(1)?, 3);
+    Ok(())
 }

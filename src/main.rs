@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod capture;
+mod instance;
 mod media;
 mod save;
 mod scroll;
@@ -31,7 +32,14 @@ fn main() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("Pass an input image"))?;
             emit(&text::recognize(image::open(p)?.into_rgba8())?, args.next())
         }
-        None => ui::run(),
+        None => {
+            let dirs = directories::ProjectDirs::from("io", "ikcv", "PinLite")
+                .ok_or_else(|| anyhow::anyhow!("Missing user directory"))?;
+            let Some(_guard) = instance::acquire(dirs.data_local_dir())? else {
+                return Ok(());
+            };
+            ui::run()
+        }
         Some(_) => anyhow::bail!("Unknown command. Use --help"),
     }
 }

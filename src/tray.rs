@@ -46,27 +46,10 @@ fn matches_mac_menu_states() {
     }
 }
 pub fn icon() -> Vec<u8> {
-    let mut rgba = Vec::new();
-    for y in 0..32i32 {
-        for x in 0..32i32 {
-            let d = (x - 16).abs();
-            let pin = match y {
-                6..=8 => d <= 6,
-                9..=14 => d <= 4,
-                15..=18 => d <= y - 10,
-                19..=26 => d <= 1,
-                _ => false,
-            };
-            rgba.extend(if pin {
-                [255, 255, 255, 255]
-            } else if (x - 16).pow(2) + (y - 16).pow(2) <= 241 {
-                [12, 143, 126, 255]
-            } else {
-                [0; 4]
-            });
-        }
-    }
-    rgba
+    image::load_from_memory(include_bytes!("../assets/pin.png"))
+        .expect("pin icon")
+        .into_rgba8()
+        .into_raw()
 }
 #[cfg(windows)]
 pub type Host = tray_icon::TrayIcon;

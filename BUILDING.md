@@ -20,3 +20,5 @@ GitHub builds three native binaries and runs Rust tests. The two non-Apple jobs 
 Manual acceptance on each desktop requires a consenting user. Test primary-display positioning at native and scaled resolutions, permissions denied and granted, shortcut collisions, pin lifetime, GIF release-to-record, MP4 wait/start/stop, and scrolling overlap recovery. Do not assume a headless build validates these interactions.
 
 Before packaging use Python 3.14+ to run `python3 scripts/translation_models.py path/to/translation-models` beside the OCR models directory. Only this build helper fetches translation files. For development use `PINLITE_TRANSLATION_DIR=path/to/translation-models cargo test --release --locked bundled -- --ignored`. Release binaries resolve translation/ next to the executable.
+
+Release packaging requires 7zz to create high-compression ZIP (Deflate) and TAR.GZ files. Regenerate the checked-in icon assets with swift scripts/icons.swift on macOS. Windows embeds the ICO via winresource.
