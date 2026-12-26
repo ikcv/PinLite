@@ -53,11 +53,36 @@ private struct TranslateButton: View {
     }
 }
 
+// Letterboxing belongs to the container, never to the OCR coordinate space.
+@MainActor private final class TextPreview: NSView {
+    let photo = NSImageView()
+    let live = ImageAnalysisOverlayView()
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        photo.imageScaling = .scaleAxesIndependently
+        addSubview(photo)
+        addSubview(live)
+        live.trackingImageView = photo
+    }
+    required init?(coder: NSCoder) { fatalError("Programmatic view") }
+    override func layout() {
+        super.layout()
+        guard let size = photo.image?.size, size.width > 0, size.height > 0 else { return }
+        let fitWidth = bounds.width * size.height <= bounds.height * size.width
+        let w = fitWidth ? bounds.width : bounds.height * size.width / size.height
+        let h = fitWidth ? bounds.width * size.height / size.width : bounds.height
+        let rect = NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+        photo.frame = rect
+        live.frame = rect
+        live.setContentsRectNeedsUpdate()
+    }
+}
+
 @MainActor private var readers: [TextReader] = []
 @MainActor private final class TextReader: NSObject, NSWindowDelegate, ImageAnalysisOverlayViewDelegate, NSTextViewDelegate {
     let window = NSWindow(contentRect: NSRect(x:0,y:0,width:860,height:520), styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-    let photo = NSImageView()
-    let live = ImageAnalysisOverlayView()
+    let preview = TextPreview(frame: .zero)
+    var live: ImageAnalysisOverlayView { preview.live }
     let editor = NSTextView()
     let hint = NSTextField(labelWithString:"正在识别…")
     var fromPhoto = false
@@ -91,8 +116,8 @@ private struct TranslateButton: View {
         window.title = "文字识别   ·   在图片或右侧文字中拖选"
         window.level = .floating; window.minSize = NSSize(width:780,height:330)
         let v = window.contentView!
-        photo.image = image; photo.imageScaling = .scaleProportionallyUpOrDown
-        live.trackingImageView = photo; live.delegate = self
+        preview.photo.image = image
+        live.delegate = self
         live.preferredInteractionTypes = .textSelection
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
@@ -106,26 +131,27 @@ private struct TranslateButton: View {
         hint.textColor = .secondaryLabelColor
         let bar = NSStackView(views:[hint,NSView(),copy,translate])
         bar.orientation = .horizontal; bar.spacing = 10
-        for child in [photo,live,scroll,bar] as [NSView] {
+        for child in [preview,scroll,bar] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(child)
         }
         NSLayoutConstraint.activate([
-            photo.leftAnchor.constraint(equalTo:v.leftAnchor,constant:14),photo.topAnchor.constraint(equalTo:v.topAnchor,constant:14),
-            photo.bottomAnchor.constraint(equalTo:v.bottomAnchor,constant:-14),photo.rightAnchor.constraint(equalTo:v.centerXAnchor,constant:-8),
-            live.leftAnchor.constraint(equalTo:photo.leftAnchor),live.rightAnchor.constraint(equalTo:photo.rightAnchor),
-            live.topAnchor.constraint(equalTo:photo.topAnchor),live.bottomAnchor.constraint(equalTo:photo.bottomAnchor),
+            preview.leftAnchor.constraint(equalTo:v.leftAnchor,constant:14),preview.topAnchor.constraint(equalTo:v.topAnchor,constant:14),
+            preview.bottomAnchor.constraint(equalTo:v.bottomAnchor,constant:-14),preview.rightAnchor.constraint(equalTo:v.centerXAnchor,constant:-8),
             scroll.leftAnchor.constraint(equalTo:v.centerXAnchor,constant:8),scroll.rightAnchor.constraint(equalTo:v.rightAnchor,constant:-14),
-            scroll.topAnchor.constraint(equalTo:photo.topAnchor),scroll.bottomAnchor.constraint(equalTo:bar.topAnchor,constant:-12),
+            scroll.topAnchor.constraint(equalTo:preview.topAnchor),scroll.bottomAnchor.constraint(equalTo:bar.topAnchor,constant:-12),
             bar.leftAnchor.constraint(equalTo:scroll.leftAnchor),bar.rightAnchor.constraint(equalTo:scroll.rightAnchor),
-            bar.bottomAnchor.constraint(equalTo:photo.bottomAnchor),bar.heightAnchor.constraint(equalToConstant:32)
+            bar.bottomAnchor.constraint(equalTo:preview.bottomAnchor),bar.heightAnchor.constraint(equalToConstant:32)
         ])
-        if hidden { v.layoutSubtreeIfNeeded();return }
+        v.layoutSubtreeIfNeeded()
+        if hidden { return }
         window.center(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
         task = Task { [weak self] in
             do {
                 let result = try await ImageAnalyzer().analyze(image, orientation:.up, configuration:.init([.text]))
                 guard let self, !Task.isCancelled else { return }
-                live.analysis = result; live.selectableItemsHighlighted = true
+                live.analysis = result
+                live.setContentsRectNeedsUpdate()
+                live.selectableItemsHighlighted = true
                 editor.string = result.transcript
                 editor.setSelectedRange(NSRange(location:0,length:0))
                 hint.stringValue = result.transcript.isEmpty ? "未识别到文字，可粘贴文字" : "未选中时使用全文"
@@ -138,6 +164,22 @@ private struct TranslateButton: View {
     let reader=TextReader()
     reader.show(image,translation:false,hidden:true)
     reader.live.analysis=analysis
+    for size in [NSSize(width:860,height:520), NSSize(width:1400,height:340), NSSize(width:780,height:820)] {
+        reader.window.setContentSize(size)
+        reader.window.contentView!.layoutSubtreeIfNeeded()
+        let view = reader.preview
+        let frame = view.photo.frame
+        guard frame.width > 0, frame == reader.live.frame,
+              abs(frame.midX-view.bounds.midX)<0.51, abs(frame.midY-view.bounds.midY)<0.51,
+              abs(frame.height-frame.width*image.size.height/image.size.width)<1,
+              reader.live.contentsRect == CGRect(x:0,y:0,width:1,height:1) else {return false}
+    }
+    let portrait = TextPreview(frame:NSRect(x:0,y:0,width:420,height:490))
+    portrait.photo.image = NSImage(size:NSSize(width:200,height:700))
+    portrait.layoutSubtreeIfNeeded()
+    guard portrait.live.frame == NSRect(x:140,y:0,width:140,height:490),
+          portrait.photo.frame == portrait.live.frame else {return false}
+    print("OCR overlay: landscape, portrait and resize aligned")
     reader.editor.string=analysis.transcript
     let range=(analysis.transcript as NSString).range(of:"12345")
     guard range.location != NSNotFound else{return false}
