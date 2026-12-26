@@ -41,11 +41,11 @@ with tempfile.TemporaryDirectory() as temp:
         (folder/'NOTICE').write_text('Mozilla Firefox Translations models and vocabularies, unmodified, MPL-2.0. See LICENSE and models.json for sources and hashes. https://github.com/mozilla/translations\n')
         for pair,files in json.loads(Path('src/models.json').read_text()).items():
             (folder/pair).mkdir()
-            for name,spec in files.items():
-                data=(models.parent/'translation-models'/pair/name).read_bytes()
-                if hashlib.sha256(data).hexdigest()!=spec['expanded']:raise ValueError(name)
-                (folder/pair/name).write_bytes(data)
-                print(pair,name,'OK')
+            for filename,spec in files.items():
+                data=(models.parent/'translation-models'/pair/filename).read_bytes()
+                if hashlib.sha256(data).hexdigest()!=spec['expanded']:raise ValueError(filename)
+                (folder/pair/filename).write_bytes(data)
+                print(pair,filename,'OK')
     if mac:
         import json
         version=json.loads(Path('capabilities.json').read_text())['version']
