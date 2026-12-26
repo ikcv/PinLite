@@ -12,6 +12,16 @@
 
 [下载校验值](https://github.com/ikcv/PinLite/releases/latest/download/SHA256SUMS) · [机器可读下载清单](https://github.com/ikcv/PinLite/releases/latest/download/downloads.json)
 
+### Mac 首次打开
+
+解压后将 PinLite.app 拖入「应用程序」。当前版本未公证。如果 macOS 无法验证开发者，请先核对下载来源与上方 SHA-256，再按 [Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac) 在「系统设置 → 隐私与安全性」中允许打开。仅当你确认信任此版本且隔离标记仍阻止打开时，可在终端移除该应用的隔离标记。
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/PinLite.app"
+```
+
+如果系统明确报告恶意软件或校验值不匹配，请停止安装。
+
 完整解压后运行。macOS 15 及以上的 Apple Silicon 设备将 PinLite.app 拖进应用程序，使用截图和录屏时按系统提示授权。macOS 包为本机临时签名，未公证。Windows 程序未签名，请先核对校验值，保留 exe 同级的 models 文件夹。Linux 面向 Ubuntu 24.04 x86_64 桌面，建议用 X11，Wayland 可能限制快捷键、选区定位和采集。
 
 ## 快捷键

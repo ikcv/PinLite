@@ -1,5 +1,18 @@
 // BGRA rows are top-to-bottom. Reject ambiguous or low-information joins.
 fn offset(a: &[u8], b: &[u8], w: usize, h: usize) -> i32 {
+    if a == b {
+        return 0;
+    }
+    let stride = w * 4;
+    let fixed = |y: usize| {
+        let band = y * stride + w / 16 * 4..(y + 1) * stride - w / 16 * 4;
+        a[band.clone()] == b[band]
+    };
+    // Bound the trim: identical white margins can also be part of the document.
+    let top = (0..h / 4).take_while(|&y| fixed(y)).count();
+    let bottom = (0..h / 4).take_while(|&y| fixed(h - 1 - y)).count();
+    let body = top * stride..(h - bottom) * stride;
+    let (a, b, h) = (&a[body.clone()], &b[body], h - top - bottom);
     let step = (w / 64).max(1);
     let mut scores = Vec::new();
     for d in 0..=h * 3 / 4 {
@@ -89,4 +102,26 @@ mod tests {
         }
         assert_eq!(offset(frame(0), frame(181), 128, 160), -1);
     }
+}
+
+#[test]
+fn sticky_header_and_footer() {
+    let frame = |scroll: usize| {
+        let mut bytes = Vec::new();
+        for y in 0..240 {
+            let line = if y < 34 || y >= 215 {
+                y + 1000
+            } else {
+                y + scroll
+            };
+            for x in 0..128 {
+                let v = ((line * 31337 + x * 109) ^ (line * x * 73)) as u8;
+                bytes.extend([v, v, v, 255]);
+            }
+        }
+        bytes
+    };
+    assert_eq!(offset(&frame(0), &frame(63), 128, 240), 63);
+    assert_eq!(offset(&frame(63), &frame(0), 128, 240), -1);
+    assert_eq!(offset(&frame(63), &frame(63), 128, 240), 0);
 }

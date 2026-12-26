@@ -47,7 +47,7 @@ private func gif(_ source:String,_ destination:String)->Bool {
     let b=Page(page.cropping(to:CGRect(x:0,y:120,width:640,height:300))!)!
     print("forward",a.bytes.suffix(180*640*4)==b.bytes.prefix(180*640*4),"reverse",a.bytes.prefix(180*640*4)==b.bytes.suffix(180*640*4))
     guard a.delta(b)==120 else{print("delta",a.delta(b));return 6}
-    let joined=a.bytes+b.bytes.suffix(120*640*4)
+    var joined=a.bytes;b.merge(&joined,by:120)
     guard joined==Page(page)!.bytes,let photo=a.result(joined),photo.size.height==420 else{return 7}
     print("stitch: 640x420 byte match")
     let img=NSImage(size:NSSize(width:620,height:135))
@@ -96,6 +96,12 @@ private struct Page {
         guard w==next.w,h==next.h else{return -1}
         if bytes==next.bytes {return 0}
         return bytes.withUnsafeBytes { a in next.bytes.withUnsafeBytes { b in Int(shift(a.baseAddress!,b.baseAddress!,w,h)) } }
+    }
+    // Join inside the overlap. Retain the first header and the newest footer.
+    func merge(_ data:inout Data,by d:Int) {
+        let seam=(h-d)/2
+        let replace=(h-d-seam)*w*4
+        data.replaceSubrange((data.count-replace)..<data.count,with:bytes.dropFirst(seam*w*4))
     }
     func result(_ data:Data)->NSImage? {
         let height=data.count/(4*w)
@@ -240,6 +246,7 @@ private struct Page {
     var last:Page?
     var combined=Data()
     var count=0
+    var scrollReady=false
     var stopping=false
     var started=false
     var pendingStop=false
@@ -268,10 +275,8 @@ private struct Page {
     func select(_ screen:NSScreen,_ rect:CGRect){
         guard !selectors.isEmpty else{return}
         clear();previous?.activate(options:[])
-        if mode != 2 {
-            outline=RecordingOutline(rect,on:screen.frame)
-            outline?.orderFrontRegardless()
-        }
+        outline=RecordingOutline(rect,on:screen.frame)
+        outline?.orderFrontRegardless()
         if mode==1 {status("待录制");waitForStart(screen,rect);return}
         beginCapture(screen,rect)
     }
@@ -294,11 +299,13 @@ private struct Page {
                 config.showsCursor=mode != 2;config.capturesAudio=false
                 config.minimumFrameInterval=CMTime(value:1,timescale:mode==0 ? 12:30)
                 if mode==2 {
+                    scrollReady=true
                     while !Task.isCancelled {
+                        let finalFrame=stopping
                         let img=try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
                         guard current === self,let page=Page(img) else{finish("无法读取选区");return}
-                        add(page)
-                        try await Task.sleep(nanoseconds:360_000_000)
+                        if !add(page) || finalFrame {completeScroll();return}
+                        if !stopping {try await Task.sleep(nanoseconds:180_000_000)}
                     }
                 } else {
                     let dir=FileManager.default.temporaryDirectory.appendingPathComponent("PinLite-"+UUID().uuidString)
@@ -314,23 +321,30 @@ private struct Page {
                     started=true
                     if pendingStop {stop()}
                 }
-            }catch is CancellationError {} catch {finish("采集失败。请检查屏幕录制权限。\n"+error.localizedDescription)}
+            }catch is CancellationError {} catch {if mode==2 && last != nil {completeScroll();return};finish("采集失败。请检查屏幕录制权限。\n"+error.localizedDescription)}
         }
     }
-    func add(_ page:Page){
+    func add(_ page:Page)->Bool {
         if let last {
             let d=last.delta(page)
-            if d<0 {status("请回滚少许");return}
-            if d==0 {status("长图 \(count)");return}
-            if combined.count+page.w*d*4>240_000_000 {stop();return}
-            combined.append(page.bytes.suffix(page.w*d*4))
-        }else{combined=page.bytes}
-        last=page;count+=1;status("长图 \(count)")
+            if d<0 {status("未拼接，请回滚少许");return true}
+            if d==0 {return true}
+            if combined.count+page.w*d*4>240_000_000 {return false}
+            page.merge(&combined,by:d)
+        }else{combined=page.bytes;outline?.recording()}
+        last=page;count+=1;status("长图 \(count) · \(combined.count/(4*page.w)) px")
+        return true
+    }
+    func completeScroll(){
+        hideOutline()
+        if let img=last?.result(combined){presentPin(Unmanaged.passUnretained(img).toOpaque())}
+        finish()
     }
     func stop(){
         guard !stopping else{return}
         if stream != nil && !started {pendingStop=true;status("停止中");return}
         stopping=true
+        if mode==2 && scrollReady {status("正在完成长图");return}
         hideOutline()
         if let s=stream {
             status("保存中")

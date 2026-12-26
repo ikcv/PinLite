@@ -21,6 +21,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+const PARKED: Pos2 = pos2(-16000., -16000.);
 const TEAL: Color32 = Color32::from_rgb(90, 222, 189);
 const ORANGE: Color32 = Color32::from_rgb(255, 140, 0);
 const RED: Color32 = Color32::from_rgb(255, 23, 43);
@@ -107,7 +109,7 @@ fn fonts(ctx: &Context) {
 }
 fn send(tx: &Sender<Event>, ctx: &Context, e: Event) {
     let _ = tx.send(e);
-    ctx.request_repaint();
+    ctx.request_repaint_of(ViewportId::ROOT);
 }
 fn copy(img: &RgbaImage) -> Result<String> {
     arboard::Clipboard::new()?.set_image(arboard::ImageData {
@@ -219,18 +221,39 @@ impl App {
         self.info = format!("Pinned · {w} × {h}");
     }
     fn panel(&mut self, ctx: &Context, visible: bool) {
-        if visible && (!self.visible || self.startup == 2) {
-            self.startup = 3;
-            ctx.send_viewport_cmd(Cmd::Decorations(true));
-            ctx.send_viewport_cmd(Cmd::MinInnerSize(vec2(490., 430.)));
-            ctx.send_viewport_cmd(Cmd::InnerSize(vec2(580., 490.)));
+        // Windows dispatches both tray and global shortcut events through
+        // root redraws. Keep the root mapped, including the delayed freeze.
+        if visible {
+            if !self.visible || self.startup == 2 {
+                self.startup = 3;
+                ctx.send_viewport_cmd(Cmd::Decorations(true));
+                ctx.send_viewport_cmd(Cmd::MinInnerSize(vec2(490., 430.)));
+                ctx.send_viewport_cmd(Cmd::InnerSize(vec2(580., 490.)));
+                #[cfg(windows)]
+                {
+                    ctx.send_viewport_cmd(Cmd::MousePassthrough(false));
+                    ctx.send_viewport_cmd(Cmd::OuterPosition(pos2(64., 64.)));
+                }
+            }
+            ctx.send_viewport_cmd(Cmd::Visible(true));
+            ctx.send_viewport_cmd(Cmd::Minimized(false));
+            ctx.send_viewport_cmd(Cmd::Focus);
+        } else {
+            #[cfg(windows)]
+            {
+                ctx.send_viewport_cmd(Cmd::Minimized(false));
+                ctx.send_viewport_cmd(Cmd::Decorations(false));
+                ctx.send_viewport_cmd(Cmd::MinInnerSize(Vec2::splat(1.)));
+                ctx.send_viewport_cmd(Cmd::InnerSize(Vec2::splat(1.)));
+                ctx.send_viewport_cmd(Cmd::OuterPosition(PARKED));
+                ctx.send_viewport_cmd(Cmd::MousePassthrough(true));
+                ctx.send_viewport_cmd(Cmd::Visible(true));
+            }
+            #[cfg(not(windows))]
+            ctx.send_viewport_cmd(Cmd::Visible(false));
         }
         self.visible = visible;
-        ctx.request_repaint();
-        ctx.send_viewport_cmd(Cmd::Visible(visible));
-        if visible {
-            ctx.send_viewport_cmd(Cmd::Focus);
-        }
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
     fn key(&mut self, ctx: &Context, k: usize) -> Result<()> {
         match k {
@@ -314,9 +337,7 @@ impl App {
         let mut frozen = display
             .capture_image()
             .context("无法读取主屏，请检查屏幕采集权限")?;
-        for pixel in frozen.pixels_mut() {
-            pixel[3] = 255;
-        }
+        opaque_rgb(&mut frozen);
         let limit = ctx.input(|i| i.max_texture_side) as u32;
         let thumb;
         let preview = if frozen.width().max(frozen.height()) > limit {
@@ -491,19 +512,15 @@ impl App {
                     .zip(c.pointer_latest_pos())
                     .map(|(a, b)| Rect::from_two_pos(a, b).intersect(bounds))
             })();
-            let shade = Color32::from_black_alpha(76);
+            // No full-screen dimming. The two outlines stay outside the crop.
             if let Some(r) = r {
-                for part in [
-                    Rect::from_min_max(bounds.min, pos2(bounds.right(), r.top())),
-                    Rect::from_min_max(pos2(bounds.left(), r.bottom()), bounds.max),
-                    Rect::from_min_max(pos2(bounds.left(), r.top()), r.left_bottom()),
-                    Rect::from_min_max(r.right_top(), pos2(bounds.right(), r.bottom())),
-                ] {
-                    p.rect_filled(part, 0., shade);
-                }
+                p.rect_stroke(
+                    r.expand(2.),
+                    0.,
+                    Stroke::new(1_f32, INK),
+                    StrokeKind::Outside,
+                );
                 p.rect_stroke(r, 0., Stroke::new(2_f32, TEAL), StrokeKind::Outside);
-            } else {
-                p.rect_filled(bounds, 0., shade);
             }
             if let Some(r) = r {
                 let label = format!(
@@ -1002,12 +1019,16 @@ impl eframe::App for App {
     }
 }
 pub fn run() -> Result<()> {
+    let viewport = ViewportBuilder::default();
+    #[cfg(windows)]
+    let viewport = viewport.with_position(PARKED);
     let opts = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
+        viewport: viewport
             .with_title("PinLite")
             .with_inner_size(vec2(1., 1.))
             .with_decorations(false)
-            .with_visible(false)
+            .with_visible(cfg!(windows))
+            .with_active(false)
             .with_taskbar(false)
             .with_icon(IconData {
                 rgba: tray::icon(),
@@ -1044,5 +1065,25 @@ fn window_alpha(id: ViewportId, alpha: u8) -> bool {
         let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
         SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
         SetLayeredWindowAttributes(hwnd, 0, (alpha as f32 * 2.55).round() as u8, LWA_ALPHA) != 0
+    }
+}
+
+fn opaque_rgb(frame: &mut RgbaImage) {
+    for pixel in frame.pixels_mut() {
+        pixel[3] = 255;
+    }
+}
+#[test]
+fn preview_and_png_preserve_rgb() {
+    let mut frame = RgbaImage::from_fn(80, 80, |x, y| {
+        image::Rgba([x as u8 * 3, y as u8 * 3, 255, 0])
+    });
+    opaque_rgb(&mut frame);
+    let crop = image::imageops::crop_imm(&frame, 5, 7, 60, 50).to_image();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    crop.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let decoded = image::load_from_memory(bytes.get_ref()).unwrap().to_rgba8();
+    for (x, y, p) in decoded.enumerate_pixels() {
+        assert_eq!(p.0, [(x + 5) as u8 * 3, (y + 7) as u8 * 3, 255, 255]);
     }
 }

@@ -14,6 +14,16 @@ Capture a region, pin it above other windows, stitch a scrolling page, or record
 
 [SHA-256 checksums](https://github.com/ikcv/PinLite/releases/latest/download/SHA256SUMS) · [Release metadata](https://github.com/ikcv/PinLite/releases/latest/download/downloads.json)
 
+### First launch on Mac
+
+Move PinLite.app into Applications. This build is not notarized. If macOS cannot verify the developer, verify the release source and SHA-256 first and follow [Apple’s instructions](https://support.apple.com/guide/mac-help/mh40616/mac). Only for this trusted app, if quarantine still prevents launch, the optional command below removes that attribute recursively.
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/PinLite.app"
+```
+
+Stop if macOS reports malware or the checksum differs.
+
 Extract the whole archive before launching. On macOS 15+ (Apple Silicon) move `PinLite.app` into Applications and allow screen recording when needed. macOS builds are ad hoc signed and not notarized. Windows builds are unsigned. Check the release checksum before opening. On Windows keep `models` next to `PinLite.exe`. On Linux launch `./pinlite` in the extracted directory. Target environment is Ubuntu 24.04 x86_64 with X11, OpenGL, XKB, D-Bus and PipeWire. A Wayland compositor may restrict capture, global shortcuts or positioning. Use X11 for best compatibility.
 
 ## Capture controls
