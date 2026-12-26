@@ -9,7 +9,7 @@ pub(super) struct Reader {
     pub auto: bool,
     from_photo: bool,
     anchor: Option<Pos2>,
-    selected: Vec<usize>,
+    selected: Vec<(usize, f32, f32)>,
     highlight: bool,
     copied: bool,
     pub error: bool,
@@ -28,6 +28,28 @@ fn columns(bounds: Rect) -> (Rect, Rect, Rect) {
     );
     let bar = Rect::from_min_max(right.left_bottom() + vec2(0., 12.), content.max);
     (left, right, bar)
+}
+// OCR gives one polygon per line. Scale glyph advances into the detected span.
+fn partial(text: &str, edges: &[f32], a: f32, b: f32) -> (String, f32, f32) {
+    let n = edges.len() - 1;
+    let nearest = |x: f32| edges.partition_point(|&v| v < x).min(n);
+    let left = a.min(b).clamp(0., 1.);
+    let right = a.max(b).clamp(0., 1.);
+    let snap = |x: f32| {
+        let k = nearest(x);
+        if k > 0 && x - edges[k - 1] < edges[k] - x {
+            k - 1
+        } else {
+            k
+        }
+    };
+    let start = snap(left).min(n - 1);
+    let end = snap(right).max(start + 1);
+    (
+        text.chars().skip(start).take(end - start).collect(),
+        edges[start],
+        edges[end],
+    )
 }
 impl Reader {
     pub fn new(pin: &Pin, auto: bool) -> Self {
@@ -77,18 +99,41 @@ impl Reader {
                 self.anchor = ui.input(|i| i.pointer.press_origin()).or(Some(pos));
             }
             let area = Rect::from_two_pos(self.anchor.unwrap_or(pos), pos).expand(0.5);
-            self.selected = boxes
-                .iter()
-                .enumerate()
-                .filter_map(|(i, b)| b.intersects(area).then_some(i))
-                .collect();
-            self.from_photo = !self.selected.is_empty();
-            *selection = self
-                .selected
-                .iter()
-                .map(|&i| self.lines[i].text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
+            self.selected.clear();
+            let mut chosen = Vec::new();
+            for (i, r) in boxes.iter().enumerate() {
+                if !r.is_positive() || !r.intersects(area) {
+                    continue;
+                }
+                let line = &self.lines[i].text;
+                let n = line.chars().count();
+                if n == 0 {
+                    continue;
+                }
+                let (part, start, end) = if response.clicked() || area.width() < 3. {
+                    (line.clone(), 0., 1.)
+                } else {
+                    let layout =
+                        p.layout_no_wrap(line.clone(), FontId::proportional(16.), Color32::BLACK);
+                    let row = &layout.rows[0];
+                    let width = row.x_offset(n).max(1.);
+                    let edges = (0..=n).map(|k| row.x_offset(k) / width).collect::<Vec<_>>();
+                    partial(
+                        line,
+                        &edges,
+                        (area.left() - r.left()) / r.width(),
+                        (area.right() - r.left()) / r.width(),
+                    )
+                };
+                chosen.push(part);
+                self.selected.push((i, start, end));
+            }
+            self.from_photo = !chosen.is_empty();
+            *selection = chosen.join("\n");
+            if let Some(focus) = ui.memory(|m| m.focused()) {
+                ui.memory_mut(|m| m.surrender_focus(focus));
+            }
+            self.translation_open = false;
             self.copied = false;
         }
         if self.highlight && !boxes.is_empty() {
@@ -106,8 +151,14 @@ impl Reader {
                 );
                 p.image(photo.id(), r, uv, Color32::WHITE);
             }
-            if self.from_photo && self.selected.contains(&i) {
-                p.rect_filled(*b, 2., Color32::from_rgba_unmultiplied(0, 122, 255, 85));
+            if self.from_photo
+                && let Some(&(_, start, end)) = self.selected.iter().find(|v| v.0 == i)
+            {
+                let range = Rect::from_min_max(
+                    pos2(b.left() + start * b.width(), b.top()),
+                    pos2(b.left() + end * b.width(), b.bottom()),
+                );
+                p.rect_filled(range, 2., Color32::from_rgba_unmultiplied(0, 122, 255, 85));
             }
         }
         p.circle_filled(
@@ -200,6 +251,7 @@ impl App {
                                     }))
                             {
                                 self.reader.from_photo = false;
+                                self.reader.translation_open = false;
                                 self.reader.copied = false;
                             }
                             if !self.reader.from_photo
@@ -235,8 +287,9 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 10.;
                         let translate =
                             ui.add_sized([76., 26.], Button::new("翻译").corner_radius(6));
-                        if translate.clicked() && !self.source().is_empty() {
+                        if translate.clicked() && !self.busy && !self.source().is_empty() {
                             self.reader.translation_open = true;
+                            act = Some(3);
                         }
                         if ui
                             .add_sized([52., 26.], Button::new("复制").corner_radius(6))
@@ -256,67 +309,18 @@ impl App {
                 );
                 if self.reader.from_photo && ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
                     ctx.copy_text(self.selection_text.clone());
+                    self.reader.copied = true;
                 }
             });
         if self.reader.translation_open {
             let mut open = true;
-            egui::Window::new("翻译")
+            egui::Window::new("本机翻译")
                 .open(&mut open)
                 .collapsible(false)
-                .default_width(370.)
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .resizable(false)
+                .default_width(360.)
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-14., -58.))
                 .show(ctx, |ui| {
-                    ui.add_enabled_ui(!self.busy, |ui| {
-                        ui.horizontal(|ui| {
-                            for (mode, title) in [
-                                (Translation::Offline, "离线"),
-                                (Translation::Online, "在线"),
-                                (Translation::Local, "本机服务"),
-                            ] {
-                                if ui
-                                    .selectable_value(&mut self.translation, mode, title)
-                                    .changed()
-                                {
-                                    self.confirm = None;
-                                    self.translated.clear();
-                                }
-                            }
-                        });
-                        let pair = translate::direction(self.source());
-                        let install =
-                            self.translation == Translation::Offline && !translate::installed(pair);
-                        if let Some(s) = self.confirm.as_ref() {
-                            ui.label("仅将以下文字发送给 MyMemory，请勿发送敏感内容。");
-                            ScrollArea::vertical().max_height(140.).show(ui, |ui| {
-                                ui.label(s);
-                            });
-                            ui.horizontal(|ui| {
-                                if ui.button("取消").clicked() {
-                                    self.confirm = None;
-                                }
-                                if ui.button("发送并翻译").clicked() {
-                                    act = Some(4);
-                                }
-                            });
-                        } else {
-                            if install {
-                                ui.label("首次使用需下载 Mozilla 语言包，约 33 MB。");
-                            }
-                            if ui
-                                .add_enabled(
-                                    !self.source().is_empty(),
-                                    Button::new(if install {
-                                        format!("安装 {pair} 并翻译")
-                                    } else {
-                                        format!("翻译 {pair}")
-                                    }),
-                                )
-                                .clicked()
-                            {
-                                act = Some(if install { 5 } else { 3 });
-                            }
-                        }
-                    });
                     if self.busy || self.reader.error {
                         ui.label(&self.info);
                     }
@@ -335,7 +339,6 @@ impl App {
                 });
             if !open {
                 self.reader.translation_open = false;
-                self.confirm = None;
             }
         }
         if let Some(k) = key
@@ -440,5 +443,43 @@ fn photo_click() {
         }
         println!("selected at {size:?}: {selected}");
         assert_eq!(selected, expected);
+        let end = pos + vec2(35., 0.);
+        for (point, down) in [(pos, Some(true)), (end, None), (end, Some(false))] {
+            let mut events = vec![egui::Event::PointerMoved(point)];
+            if let Some(pressed) = down {
+                events.push(egui::Event::PointerButton {
+                    pos: point,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                });
+            }
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| reader.preview(ui, left, &mut selected));
+                },
+            );
+        }
+        println!("partial: {selected:?}");
+        assert!(
+            !selected.trim().is_empty() && expected.contains(&selected) && selected != expected
+        );
     }
+}
+
+#[test]
+fn partial_copy() {
+    let edges = [0., 0.125, 0.25, 0.5, 0.75, 1.];
+    for (a, b) in [(0.25, 0.75), (0.75, 0.25)] {
+        assert_eq!(
+            partial("AB中文好", &edges, a, b),
+            ("中文".into(), 0.25, 0.75)
+        );
+    }
+    assert_eq!(partial("AB中文好", &edges, 0., 0.25).0, "AB");
 }

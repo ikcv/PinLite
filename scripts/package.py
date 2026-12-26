@@ -31,7 +31,21 @@ with tempfile.TemporaryDirectory() as temp:
             shutil.copyfile(models/kind/f,m/f)
     for f in ['LICENSE','capabilities.json','README.md','README.zh-CN.md']:
         if Path(f).is_file():shutil.copyfile(f,root/f)
-    if not mac:shutil.copyfile(notices,root/'THIRD-PARTY.txt')
+    if not mac:
+        import json
+        shutil.copyfile(notices,root/'THIRD-PARTY.txt')
+        folder=root/'translation'
+        folder.mkdir()
+        shutil.copyfile('scripts/MPL-2.0.txt',folder/'LICENSE')
+        shutil.copyfile('src/models.json',folder/'models.json')
+        (folder/'NOTICE').write_text('Mozilla Firefox Translations models and vocabularies, unmodified, MPL-2.0. See LICENSE and models.json for sources and hashes. https://github.com/mozilla/translations\n')
+        for pair,files in json.loads(Path('src/models.json').read_text()).items():
+            (folder/pair).mkdir()
+            for name,spec in files.items():
+                data=(models.parent/'translation-models'/pair/name).read_bytes()
+                if hashlib.sha256(data).hexdigest()!=spec['expanded']:raise ValueError(name)
+                (folder/pair/name).write_bytes(data)
+                print(pair,name,'OK')
     if mac:
         import json
         version=json.loads(Path('capabilities.json').read_text())['version']

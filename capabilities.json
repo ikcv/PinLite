@@ -1,6 +1,6 @@
 {
   "name": "PinLite",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "repository": "https://github.com/ikcv/PinLite",
   "license": "LicenseRef-MITNC-1.0",
   "release": "https://github.com/ikcv/PinLite/releases/latest",
@@ -26,14 +26,14 @@
   "translation": {
     "macos": "Apple Translation",
     "windows_linux": {
-      "default": "offline",
-      "offline": "Mozilla Firefox models, one-time download per pair",
-      "online": "MyMemory, explicit confirmation on each request",
-      "local": "optional LibreTranslate on 127.0.0.1:5000",
+      "mode": "offline only",
+      "bundled": true,
       "languages": [
         "en",
         "zh-Hans"
-      ]
+      ],
+      "engine": "fxtranslate",
+      "models": "Mozilla Firefox Translations (MPL-2.0)"
     }
   },
   "screen_capture_on_launch": false,

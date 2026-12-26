@@ -114,7 +114,7 @@ private struct TranslateButton: View {
     func show(_ image:NSImage, translation:Bool,hidden:Bool=false) {
         window.delegate = self; window.isReleasedWhenClosed = false
         window.title = "文字识别   ·   在图片或右侧文字中拖选"
-        window.level = .floating; window.minSize = NSSize(width:780,height:330)
+        window.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+1); window.minSize = NSSize(width:780,height:330)
         let v = window.contentView!
         preview.photo.image = image
         live.delegate = self

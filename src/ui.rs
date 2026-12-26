@@ -1,5 +1,5 @@
 mod reader;
-use crate::translate::{self, Mode as Translation};
+use crate::translate;
 use crate::{
     capture::{self, Area, Mode, Output},
     text,
@@ -67,6 +67,10 @@ struct Selection {
     backdrop: TextureHandle,
     frozen: RgbaImage,
 }
+enum SaveTask {
+    Image(Arc<RgbaImage>),
+    Recording(std::path::PathBuf),
+}
 struct App {
     _tray: Option<tray::Host>,
     tray_active: bool,
@@ -95,8 +99,7 @@ struct App {
     live: bool,
     selection_text: String,
 
-    translation: Translation,
-    confirm: Option<String>,
+    saving: Option<(std::time::Instant, SaveTask)>,
 }
 
 fn fonts(ctx: &Context) {
@@ -210,8 +213,7 @@ impl App {
             live: false,
             selection_text: String::new(),
 
-            translation: Translation::Offline,
-            confirm: None,
+            saving: None,
         }
     }
     fn pin(&mut self, ctx: &Context, img: RgbaImage) {
@@ -287,6 +289,11 @@ impl App {
             #[cfg(not(windows))]
             ctx.send_viewport_cmd(Cmd::Visible(false));
         }
+        ctx.send_viewport_cmd(Cmd::WindowLevel(if visible {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        }));
         self.visible = visible;
         ctx.request_repaint_of(ViewportId::ROOT);
     }
@@ -630,19 +637,18 @@ impl App {
             self.words.clear();
             self.selection_text.clear();
             self.translated.clear();
-            self.confirm = None;
+
             self.panel(ctx, true);
         }
         let act = if act == 6 { 2 } else { act };
         if act <= 1 {
             let Some(img) = img else { return };
             self.reader.error = false;
-            self.info = if act == 0 {
-                copy(&img)
-            } else {
-                save::image(&img)
+            if act == 1 {
+                self.defer_save(ctx, SaveTask::Image(img));
+                return;
             }
-            .unwrap_or_else(|e| {
+            self.info = copy(&img).unwrap_or_else(|e| {
                 self.reader.error = true;
                 self.panel(ctx, true);
                 e.to_string()
@@ -652,33 +658,18 @@ impl App {
         if self.busy {
             return;
         }
-        let mut s = if self.selection_text.is_empty() {
+        let s = if self.selection_text.is_empty() {
             self.words.clone()
         } else {
             self.selection_text.clone()
         };
-        let mode = self.translation;
-        if act == 3 && mode == Translation::Online {
-            self.confirm = Some(s);
-            return;
-        }
-        if act == 4 {
-            let Some(value) = self.confirm.take() else {
-                return;
-            };
-            s = value;
-        }
         self.busy = true;
         self.reader.error = false;
         self.translated.clear();
         self.info = if act == 2 {
             "正在本地识别…"
         } else {
-            match mode {
-                Translation::Offline => "Offline · preparing / translating",
-                Translation::Online => "Sending to MyMemory…",
-                Translation::Local => "Translating on localhost…",
-            }
+            "翻译中…"
         }
         .into();
         let tx = self.tx.clone();
@@ -688,15 +679,16 @@ impl App {
                 if act == 2 {
                     text::regions((*img.context("Choose a pin")?).clone()).map(Output::Words)
                 } else {
-                    if act == 5 {
-                        translate::install(translate::direction(&s))?;
-                    }
-                    translate::run(&s, mode).map(Output::Translation)
+                    translate::run(&s).map(Output::Translation)
                 }
             })
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Text worker failed")));
             send(&tx, &ctx, Event::Job(r));
         });
+    }
+    fn defer_save(&mut self, ctx: &Context, task: SaveTask) {
+        self.saving = Some((std::time::Instant::now() + Duration::from_millis(100), task));
+        ctx.request_repaint();
     }
     fn pins(&mut self, ctx: &Context) {
         let mut choice = None;
@@ -780,7 +772,13 @@ impl App {
                 .with_taskbar(false)
                 .with_decorations(false)
                 .with_inner_size((base * pin.zoom).max(vec2(32., 32.)))
-                .with_always_on_top()
+                .with_window_level(if self.saving.is_some() {
+                    WindowLevel::AlwaysOnBottom
+                } else if self.visible {
+                    WindowLevel::Normal
+                } else {
+                    WindowLevel::AlwaysOnTop
+                })
                 .with_transparent(true);
             ctx.show_viewport_immediate(pin.id, build, |c, _| {
                 if c.input(|input| {
@@ -991,10 +989,7 @@ impl eframe::App for App {
                     match res {
                         Ok(Output::Image(img)) => self.pin(ctx, img),
                         Ok(Output::Saved(p)) => {
-                            self.info = save::recording(&p).unwrap_or_else(|e| format!("{e:#}"));
-                            if p.exists() {
-                                self.panel(ctx, true);
-                            }
+                            self.defer_save(ctx, SaveTask::Recording(p));
                         }
                         Ok(Output::Words(t)) => {
                             ctx.request_repaint();
@@ -1009,11 +1004,7 @@ impl eframe::App for App {
                             self.info = "未选中时使用全文".into();
                             if self.reader.auto && !self.words.is_empty() && self.visible {
                                 self.reader.translation_open = true;
-                                if self.translation != Translation::Offline
-                                    || translate::installed(translate::direction(&self.words))
-                                {
-                                    self.action(ctx, 3);
-                                }
+                                self.action(ctx, 3);
                             }
                         }
                         Ok(Output::Translation(t)) => {
@@ -1030,7 +1021,25 @@ impl eframe::App for App {
                 }
             }
         }
-        if self.quit && self.stop.is_none() {
+        if let Some((at, _)) = &self.saving {
+            ctx.send_viewport_cmd(Cmd::WindowLevel(WindowLevel::Normal));
+            if let Some(wait) = at.checked_duration_since(std::time::Instant::now()) {
+                ctx.request_repaint_after(wait);
+            } else {
+                let (_, task) = self.saving.take().unwrap();
+                let result = match task {
+                    SaveTask::Image(im) => save::image(&im),
+                    SaveTask::Recording(path) => save::recording(&path),
+                };
+                self.reader.error = result.is_err();
+                self.info = result.unwrap_or_else(|e| format!("{e:#}"));
+                if self.visible || self.reader.error || self.info.starts_with("未另存") {
+                    self.panel(ctx, true);
+                }
+                ctx.request_repaint();
+            }
+        }
+        if self.quit && self.stop.is_none() && self.saving.is_none() {
             ctx.send_viewport_cmd(Cmd::Close);
             return;
         }

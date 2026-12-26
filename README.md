@@ -47,15 +47,11 @@ Drag a pin to move it. Scroll over it to zoom, double-click to dismiss, or right
 
 ## Text and privacy
 
-On Windows and Linux, Ctrl+0 resets size and Ctrl+W closes the pin. The context menu follows the seven macOS actions, including direct image translation. Ctrl+T opens a split reader with a selectable image on the left and editable text on the right. Select OCR regions on the image or individual characters in the editor. Choose the translation engine in the translation dialog. Recognition runs PaddleOCR PP-OCRv6 tiny locally. Select a range in the editable text box to copy or translate it. With no selection the whole text is used. OCR models ship in the binaries' archives. They are not fetched by the app. Very large images can take time and memory.
+On Windows and Linux, Ctrl+0 resets size and Ctrl+W closes the pin. The context menu follows the seven macOS actions, including direct image translation. Ctrl+T opens a split reader with a selectable image on the left and editable text on the right. Select OCR regions on the image or individual characters in the editor. Click Translate to open the local result directly. Recognition runs PaddleOCR PP-OCRv6 tiny locally. Select a range in the editable text box to copy or translate it. With no selection the whole text is used. OCR models ship in the binaries' archives. They are not fetched by the app. Very large images can take time and memory.
 
-Windows and Linux have three translation modes for English and Simplified Chinese. Paste text directly or use OCR. Select a range or use the entire text.
+Windows and Linux bundle both English and Simplified Chinese directions for offline use. Keep models/ and translation/ next to the executable. Click a line or drag for partial text on the image and press Ctrl+C. Character positions are estimated from font advances. Use the editable transcript for exact selection. Mozilla translation files retain MPL-2.0. See translation/LICENSE and translation/models.json.
 
-- **Offline** (default) asks before installing a Mozilla Firefox translation pack, about 33 MB per direction. The app checks both downloaded and unpacked hashes, then translates locally with [fxtranslate](https://github.com/gregtatum/translations). After installation no network is needed. Override storage via PINLITE_TRANSLATION_DIR.
-- **Online** asks for confirmation with a preview every time. Only confirmed text goes to [MyMemory](https://mymemory.translated.net/doc/spec.php) over HTTPS, never the image. Avoid sensitive text. Quotas apply. Offline failures never switch to this mode.
-- **Local** connects to an optional LibreTranslate instance on 127.0.0.1:5000.
-
-No automatic scrolling or audio recording. Direct selection on the image is available on Mac only.
+No automatic scrolling or audio recording.
 
 ## Command line
 

@@ -45,14 +45,10 @@ xattr -dr com.apple.quarantine "/Applications/PinLite.app"
 
 **macOS** 在贴图上按 Command + T，直接在图片或右侧文本中选择文字，再复制或翻译。VisionKit 识别，Apple 翻译面板提供语言选择。macOS 26 及以上优先使用已安装的中英语言包。无需另装 OCR 和翻译服务。
 
-**Windows / Linux** 在贴图上按 Ctrl+T 打开双栏窗口。左侧点击或拖选识别框，右侧逐字选择或编辑。右下角可复制、翻译。点击图钉菜单的「停止并完成」可停止录制。右键贴图选择「翻译图片文字…」会在识别后进入翻译。翻译引擎在翻译弹窗内选择。选中部分优先，没有选区时使用全文。OCR 使用包内的 PP-OCRv6 tiny 模型，不上传图片。支持中英文互译。
+**Windows / Linux** 完整解压，保留可执行文件旁的 models 和 translation 文件夹。内置中英双向翻译，首次启动即可断网使用。贴图按 Ctrl+T，左图单击选行，拖动选择部分文字，Ctrl+C 或点「复制」。行内边界根据字体宽度估算，必要时在右栏精确选字。点「翻译」直接显示本机译文，可复制译文。未选择时使用全文。右键「翻译图片文字…」会自动识别并翻译。
 
-| 模式 | 使用方法 |
-| --- | --- |
-| Offline 离线（默认） | 首次点安装 下载对应方向的 Mozilla 语言包，每个方向约 33 MB。校验完成后可断网使用。 |
-| Online 在线 | 选择在线并点击翻译，核对预览后点发送并翻译。只将确认的文字发送到 MyMemory，受服务配额限制，避免发送敏感信息。 |
-| Local 本机服务 | 可选，连接自行部署的 LibreTranslate，地址为 127.0.0.1:5000。 |
+Mozilla 翻译模型与词表按 MPL-2.0 分发，详见 translation/LICENSE 和 translation/models.json。
 
-离线失败不会自动切换在线。三个平台均不支持自动滚动或声音录制。
+三个平台均不支持自动滚动或声音录制。
 
 命令行、构建与协议见 [README](README.md)、[BUILDING](BUILDING.md) 和 [MITNC-1.0](LICENSE)。第三方依赖和 OCR 模型遵循各自授权。

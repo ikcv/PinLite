@@ -46,7 +46,7 @@ static NSMenuItem *entry(NSMenu *m,NSString *title,id target,SEL action,NSString
 -(void)opacity:(id)s{self.alphaValue=self.alphaValue<1?1:0.55;}
 -(void)dismiss:(id)s{[self close];}
 -(void)savePin:(id)s{
- NSSavePanel *panel=NSSavePanel.savePanel;panel.nameFieldStringValue=@"PinLite.png";
+ NSSavePanel *panel=NSSavePanel.savePanel;panel.level=NSFloatingWindowLevel+3;panel.nameFieldStringValue=@"PinLite.png";
  if([panel runModal]!=NSModalResponseOK)return;
  NSURL *url=panel.URL;
  if(![url.pathExtension.lowercaseString isEqual:@"png"]){alert(@"请使用 .png 扩展名");return;}

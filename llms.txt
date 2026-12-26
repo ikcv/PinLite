@@ -16,7 +16,7 @@
 ## Source map
 
 - [Apple native application](https://github.com/ikcv/PinLite/tree/main/macos): AppKit, VisionKit, ScreenCaptureKit, Apple Translation and a Rust core.
-- [Windows and Linux translation](https://github.com/ikcv/PinLite/blob/main/src/translate.rs): offline Mozilla models, confirmed MyMemory online requests, or a local LibreTranslate server.
+- [Windows and Linux translation](https://github.com/ikcv/PinLite/blob/main/src/translate.rs): bundled offline English and Simplified Chinese models.
 
 - [Windows/Linux system tray](https://github.com/ikcv/PinLite/blob/main/src/tray.rs)
 - [Save dialogs](https://github.com/ikcv/PinLite/blob/main/src/save.rs)
@@ -24,6 +24,6 @@
 - [Capture worker](https://github.com/ikcv/PinLite/blob/main/src/capture.rs)
 - [Scroll overlap](https://github.com/ikcv/PinLite/blob/main/src/scroll.rs)
 - [Rust GIF and MP4 encoders](https://github.com/ikcv/PinLite/blob/main/src/media.rs)
-- [Windows/Linux offline OCR and optional local service](https://github.com/ikcv/PinLite/blob/main/src/text.rs)
+- [Windows/Linux offline OCR](https://github.com/ikcv/PinLite/blob/main/src/text.rs)
 
 Desktop capture is interactive. GIF starts on release. MP4 waits for explicit Start. Windows/Linux CLI --ocr accepts an existing local image. Audio and automatic scrolling are unsupported.

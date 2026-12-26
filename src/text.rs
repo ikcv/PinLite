@@ -40,19 +40,3 @@ pub fn regions(image: image::RgbaImage) -> Result<Vec<pure_onnx_ocr::OcrResult>>
         .filter(|line| !line.text.trim().is_empty())
         .collect())
 }
-pub fn translate(input: &str) -> Result<String> {
-    let zh = input
-        .chars()
-        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_global(Some(std::time::Duration::from_secs(30)))
-        .build()
-        .into();
-    let data:serde_json::Value=agent.post("http://127.0.0.1:5000/translate").send_json(serde_json::json!({"q":input,"source":if zh{"zh"}else{"en"},"target":if zh{"en"}else{"zh"},"format":"text"})).context("Start a local LibreTranslate server on port 5000 with en and zh")?.body_mut().read_json()?;
-    Ok(data["translatedText"]
-        .as_str()
-        .context("Invalid translation response")?
-        .to_owned())
-}

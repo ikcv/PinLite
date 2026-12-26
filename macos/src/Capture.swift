@@ -383,7 +383,7 @@ private struct Page {
         }
         status("保存")
         NSApp.activate(ignoringOtherApps:true)
-        let panel=NSSavePanel()
+        let panel=NSSavePanel();panel.level=NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+3)
         panel.allowedContentTypes=file.pathExtension=="gif" ? [.gif]:[.mpeg4Movie]
         panel.nameFieldStringValue="PinLite-\(Int(Date().timeIntervalSince1970))."+file.pathExtension
         while true {
