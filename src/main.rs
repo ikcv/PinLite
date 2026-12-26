@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod capture;
 mod media;
 mod scroll;
 mod text;
+mod ui;
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match args.next().and_then(|v| v.into_string().ok()).as_deref() {
@@ -13,6 +15,6 @@ fn main() -> anyhow::Result<()> {
             println!("{}", text::recognize(image::open(p)?.into_rgba8())?);
             Ok(())
         }
-        _ => Ok(()),
+        _ => ui::run(),
     }
 }
