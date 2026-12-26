@@ -1,0 +1,7 @@
+/target/
+/dist/
+/models/
+.DS_Store
+*.tmp
+*.part
+.env*
