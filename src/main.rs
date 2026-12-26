@@ -3,6 +3,7 @@ mod capture;
 mod media;
 mod scroll;
 mod text;
+mod translate;
 mod ui;
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);

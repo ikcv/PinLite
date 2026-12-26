@@ -1,0 +1,153 @@
+import AppKit
+import SwiftUI
+import VisionKit
+import Translation
+import NaturalLanguage
+
+func localTranslation(_ text:String) async -> String? {
+    guard #available(macOS 26.0, *) else {return nil}
+    let language=NLLanguageRecognizer.dominantLanguage(for:text)
+    let chinese=language == .simplifiedChinese || language == .traditionalChinese
+    guard chinese || language == .english else{return nil}
+    let en=Locale.Language(identifier:"en"),zh=Locale.Language(identifier:"zh-Hans")
+    let src=chinese ? zh:en, dst=chinese ? en:zh
+    guard await LanguageAvailability().status(from:src,to:dst) == .installed else{return nil}
+    let session=TranslationSession(installedSource:src,target:dst)
+    return try? await session.translate(text).targetText
+}
+
+private struct TranslateButton: View {
+    let selection: () -> String
+    var auto = false
+    @State private var text = ""
+    @State private var showing = false
+    @State private var answer = ""
+    @State private var busy = false
+    @State private var output = false
+    func run() {
+        let input=selection()
+        guard !busy,!input.isEmpty else{return}
+        text=input;busy=true
+        Task { @MainActor in
+            if let translated=await localTranslation(input) {
+                answer=translated;output=true
+            } else { showing=true }
+            busy=false
+        }
+    }
+    var body: some View {
+        Button(busy ? "翻译中…" : "翻译", systemImage: "translate",action:run)
+        .disabled(busy)
+        .onChange(of:auto,initial:true) { _,on in if on { run() } }
+        .popover(isPresented:$output) {
+            VStack(alignment:.leading,spacing:12) {
+                Text("本机翻译").font(.headline)
+                ScrollView { Text(answer).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
+                HStack {
+                    Button("其他语言"){ output=false;DispatchQueue.main.asyncAfter(deadline:.now()+0.3){showing=true} }
+                    Spacer()
+                    Button("复制译文"){let p=NSPasteboard.general;p.clearContents();p.setString(answer,forType:.string);output=false}
+                }
+            }.padding().frame(width:360,height:220)
+        }.translationPresentation(isPresented: $showing, text: text)
+    }
+}
+
+@MainActor private var readers: [TextReader] = []
+@MainActor private final class TextReader: NSObject, NSWindowDelegate, ImageAnalysisOverlayViewDelegate, NSTextViewDelegate {
+    let window = NSWindow(contentRect: NSRect(x:0,y:0,width:860,height:520), styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+    let photo = NSImageView()
+    let live = ImageAnalysisOverlayView()
+    let editor = NSTextView()
+    let hint = NSTextField(labelWithString:"正在识别…")
+    var fromPhoto = false
+    var task: Task<Void,Never>?
+    func value() -> String {
+        if fromPhoto && !live.selectedText.isEmpty { return live.selectedText }
+        let r = editor.selectedRange()
+        return r.length > 0 ? (editor.string as NSString).substring(with:r) : editor.string
+    }
+    func textSelectionDidChange(_ overlayView: ImageAnalysisOverlayView) {
+        fromPhoto = !overlayView.selectedText.isEmpty
+        updateHint()
+    }
+    func textViewDidChangeSelection(_ notification: Notification) { fromPhoto = false; updateHint() }
+    func updateHint() {
+        hint.stringValue = fromPhoto ? "已选图中文字" : (editor.selectedRange().length > 0 ? "已选部分文字" : "未选中时使用全文")
+    }
+    @objc func copyText() {
+        let s = value()
+        guard !s.isEmpty else { NSSound.beep(); return }
+        let p = NSPasteboard.general
+        p.clearContents(); p.setString(s,forType:.string)
+        hint.stringValue = "已复制 \(s.count) 个字符"
+    }
+    func windowWillClose(_ notification: Notification) {
+        task?.cancel()
+        readers.removeAll { $0 === self }
+    }
+    func show(_ image:NSImage, translation:Bool,hidden:Bool=false) {
+        window.delegate = self; window.isReleasedWhenClosed = false
+        window.title = "文字识别   ·   在图片或右侧文字中拖选"
+        window.level = .floating; window.minSize = NSSize(width:780,height:330)
+        let v = window.contentView!
+        photo.image = image; photo.imageScaling = .scaleProportionallyUpOrDown
+        live.trackingImageView = photo; live.delegate = self
+        live.preferredInteractionTypes = .textSelection
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
+        editor.isRichText = false; editor.font = .systemFont(ofSize:16)
+        editor.textContainerInset = NSSize(width:12,height:12)
+        editor.isVerticallyResizable = true; editor.autoresizingMask = [.width]
+        editor.textContainer?.widthTracksTextView = true
+        editor.delegate = self; scroll.documentView = editor
+        let copy = NSButton(title:"复制",target:self,action:#selector(copyText))
+        let translate = NSHostingView(rootView:TranslateButton(selection:{ [weak self] in self?.value() ?? "" }))
+        hint.textColor = .secondaryLabelColor
+        let bar = NSStackView(views:[hint,NSView(),copy,translate])
+        bar.orientation = .horizontal; bar.spacing = 10
+        for child in [photo,live,scroll,bar] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(child)
+        }
+        NSLayoutConstraint.activate([
+            photo.leftAnchor.constraint(equalTo:v.leftAnchor,constant:14),photo.topAnchor.constraint(equalTo:v.topAnchor,constant:14),
+            photo.bottomAnchor.constraint(equalTo:v.bottomAnchor,constant:-14),photo.rightAnchor.constraint(equalTo:v.centerXAnchor,constant:-8),
+            live.leftAnchor.constraint(equalTo:photo.leftAnchor),live.rightAnchor.constraint(equalTo:photo.rightAnchor),
+            live.topAnchor.constraint(equalTo:photo.topAnchor),live.bottomAnchor.constraint(equalTo:photo.bottomAnchor),
+            scroll.leftAnchor.constraint(equalTo:v.centerXAnchor,constant:8),scroll.rightAnchor.constraint(equalTo:v.rightAnchor,constant:-14),
+            scroll.topAnchor.constraint(equalTo:photo.topAnchor),scroll.bottomAnchor.constraint(equalTo:bar.topAnchor,constant:-12),
+            bar.leftAnchor.constraint(equalTo:scroll.leftAnchor),bar.rightAnchor.constraint(equalTo:scroll.rightAnchor),
+            bar.bottomAnchor.constraint(equalTo:photo.bottomAnchor),bar.heightAnchor.constraint(equalToConstant:32)
+        ])
+        if hidden { v.layoutSubtreeIfNeeded();return }
+        window.center(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
+        task = Task { [weak self] in
+            do {
+                let result = try await ImageAnalyzer().analyze(image, orientation:.up, configuration:.init([.text]))
+                guard let self, !Task.isCancelled else { return }
+                live.analysis = result; live.selectableItemsHighlighted = true
+                editor.string = result.transcript
+                editor.setSelectedRange(NSRange(location:0,length:0))
+                hint.stringValue = result.transcript.isEmpty ? "未识别到文字，可粘贴文字" : "未选中时使用全文"
+                if translation && !result.transcript.isEmpty { translate.rootView = TranslateButton(selection:{[weak self] in self?.value() ?? ""},auto:true) }
+            } catch { self?.hint.stringValue = "识别失败，可手动粘贴"; self?.window.title = error.localizedDescription }
+        }
+    }
+}
+@MainActor func testSelection(_ image:NSImage,_ analysis:ImageAnalysis)->Bool {
+    let reader=TextReader()
+    reader.show(image,translation:false,hidden:true)
+    reader.live.analysis=analysis
+    reader.editor.string=analysis.transcript
+    let range=(analysis.transcript as NSString).range(of:"12345")
+    guard range.location != NSNotFound else{return false}
+    reader.editor.setSelectedRange(range)
+    let result=reader.value()
+    print("OCR selection:",result,"editor width:",reader.editor.bounds.width)
+    reader.window.close()
+    return result=="12345" && reader.editor.bounds.width>100
+}
+@_cdecl("read_image") @MainActor func readImage(_ ptr:UnsafeRawPointer,_ translate:Bool) {
+    let r = TextReader(); readers.append(r)
+    r.show(Unmanaged<NSImage>.fromOpaque(ptr).takeUnretainedValue(), translation:translate)
+}

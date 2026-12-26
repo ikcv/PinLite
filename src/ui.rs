@@ -1,3 +1,4 @@
+use crate::translate::{self, Mode as Translation};
 use crate::{
     capture::{self, Area, Mode, Output},
     text,
@@ -69,6 +70,8 @@ struct App {
     live: bool,
     selection_text: String,
     international: bool,
+    translation: Translation,
+    confirm: Option<String>,
 }
 
 fn fonts(ctx: &Context) {
@@ -151,6 +154,8 @@ impl App {
             live: false,
             selection_text: String::new(),
             international: false,
+            translation: Translation::Offline,
+            confirm: None,
         }
     }
     fn pin(&mut self, ctx: &Context, img: RgbaImage) {
@@ -401,11 +406,9 @@ impl App {
         }
     }
     fn action(&mut self, ctx: &Context, act: usize) {
-        let Some(pin) = self.pins.get(self.selected) else {
-            return;
-        };
-        let img = pin.image.clone();
+        let img = self.pins.get(self.selected).map(|p| p.image.clone());
         if act <= 1 {
+            let Some(img) = img else { return };
             self.info = if act == 0 {
                 copy(&img)
             } else {
@@ -417,16 +420,31 @@ impl App {
         if self.busy {
             return;
         }
-        let s = if self.selection_text.is_empty() {
+        let mut s = if self.selection_text.is_empty() {
             self.words.clone()
         } else {
             self.selection_text.clone()
         };
+        let mode = self.translation;
+        if act == 3 && mode == Translation::Online {
+            self.confirm = Some(s);
+            return;
+        }
+        if act == 4 {
+            let Some(value) = self.confirm.take() else {
+                return;
+            };
+            s = value;
+        }
         self.busy = true;
         self.info = if act == 2 {
             "Reading locally…"
         } else {
-            "Translating on localhost…"
+            match mode {
+                Translation::Offline => "Offline · preparing / translating",
+                Translation::Online => "Sending to MyMemory…",
+                Translation::Local => "Translating on localhost…",
+            }
         }
         .into();
         let tx = self.tx.clone();
@@ -434,9 +452,12 @@ impl App {
         thread::spawn(move || {
             let r = std::panic::catch_unwind(|| {
                 if act == 2 {
-                    text::recognize((*img).clone()).map(Output::Words)
+                    text::recognize((*img.context("Choose a pin")?).clone()).map(Output::Words)
                 } else {
-                    text::translate(&s).map(Output::Translation)
+                    if act == 5 {
+                        translate::install(translate::direction(&s))?;
+                    }
+                    translate::run(&s, mode).map(Output::Translation)
                 }
             })
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Text worker failed")));
@@ -670,15 +691,23 @@ impl eframe::App for App {
                             self.selection_text.clone()
                         });
                     }
+                    egui::ComboBox::from_id_salt("translation-mode").selected_text(format!("{:?}",self.translation)).show_ui(ui,|ui|{
+                        ui.selectable_value(&mut self.translation,Translation::Offline,"Offline · Firefox");
+                        ui.selectable_value(&mut self.translation,Translation::Online,"Online · MyMemory");
+                        ui.selectable_value(&mut self.translation,Translation::Local,"Local · LibreTranslate");
+                    });
+                    let input=if self.selection_text.is_empty(){&self.words}else{&self.selection_text};
+                    let pair=translate::direction(input);
+                    let needs=self.translation==Translation::Offline && !translate::installed(pair);
                     if ui
                         .add_enabled(
                             !self.words.is_empty() && !self.busy,
-                            Button::new("Translate · local"),
+                            Button::new(if needs{format!("Install {pair} (~33 MB) + translate")}else{format!("Translate {pair}")}),
                         )
-                        .on_hover_text("LibreTranslate · 127.0.0.1:5000")
+                        .on_hover_text("Offline packs download from Mozilla. Online asks before sending text. Local uses 127.0.0.1:5000.")
                         .clicked()
                     {
-                        act = Some(3)
+                        act = Some(if needs{5}else{3})
                     }
                 });
                 ScrollArea::vertical().max_height(110.).show(ui, |ui| {
@@ -706,6 +735,19 @@ impl eframe::App for App {
                 }
                 ui.colored_label(TEAL, &self.info);
             });
+        if self.translation != Translation::Online {
+            self.confirm = None;
+        }
+        if let Some(input) = self.confirm.clone() {
+            egui::Window::new("Send this text to MyMemory?").collapsible(false).resizable(false).default_width(360.).show(ctx,|ui|{
+                ui.label("Online translation sends only the text below to api.mymemory.translated.net. Avoid sensitive data.");
+                ScrollArea::vertical().max_height(120.).show(ui,|ui|{ui.label(input);});
+                ui.horizontal(|ui|{
+                    if ui.button("Cancel").clicked(){self.confirm=None;}
+                    if ui.button("Send and translate").clicked(){act=Some(4);}
+                });
+            });
+        }
         if let Some(k) = key
             && let Err(e) = self.key(ctx, k)
         {

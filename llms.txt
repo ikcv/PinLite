@@ -1,6 +1,6 @@
 # PinLite
 
-> Native Rust desktop screenshot and floating pin utility by ikcv. macOS arm64 and x86_64, Windows x86_64, Linux x86_64. 截图、贴图、长截图、GIF、录屏、离线文字识别、选字复制。
+> Native Rust desktop screenshot and floating pin utility by ikcv. macOS arm64 (Apple native), Windows x86_64, Linux x86_64. 截图、贴图、长截图、GIF、录屏、离线文字识别、选字复制。
 
 ## Authoritative links
 
@@ -15,10 +15,13 @@
 
 ## Source map
 
+- [Apple native application](https://github.com/ikcv/PinLite/tree/main/macos): AppKit, VisionKit, ScreenCaptureKit, Apple Translation and a Rust core.
+- [Windows and Linux translation](https://github.com/ikcv/PinLite/blob/main/src/translate.rs): offline Mozilla models, confirmed MyMemory online requests, or a local LibreTranslate server.
+
 - [UI, selection and hotkeys](https://github.com/ikcv/PinLite/blob/main/src/ui.rs)
 - [Capture worker](https://github.com/ikcv/PinLite/blob/main/src/capture.rs)
 - [Scroll overlap](https://github.com/ikcv/PinLite/blob/main/src/scroll.rs)
 - [Rust GIF and MP4 encoders](https://github.com/ikcv/PinLite/blob/main/src/media.rs)
-- [Offline OCR and optional localhost translation](https://github.com/ikcv/PinLite/blob/main/src/text.rs)
+- [Windows/Linux offline OCR and optional local service](https://github.com/ikcv/PinLite/blob/main/src/text.rs)
 
-Desktop capture is interactive. GIF starts on release. MP4 waits for explicit Start. CLI --ocr accepts an existing local image. Audio and automatic scrolling are unsupported.
+Desktop capture is interactive. GIF starts on release. MP4 waits for explicit Start. Windows/Linux CLI --ocr accepts an existing local image. Audio and automatic scrolling are unsupported.

@@ -6,7 +6,6 @@
   "release": "https://github.com/ikcv/PinLite/releases/latest",
   "targets": [
     "macos-arm64",
-    "macos-x86_64",
     "windows-x86_64",
     "linux-x86_64"
   ],
@@ -19,19 +18,18 @@
     "silent H.264 MP4",
     "selectable OCR text"
   ],
-  "commands": {
-    "--ocr INPUT [NEW.txt]": "Recognize a local image offline using packaged PP-OCRv6 tiny models",
-    "--self-test EMPTY_DIR": "Generate synthetic GIF and MP4 without display access",
-    "--capabilities [NEW.json]": "Read this metadata"
-  },
   "translation": {
-    "optional": true,
-    "endpoint": "http://127.0.0.1:5000/translate",
-    "languages": [
-      "en",
-      "zh"
-    ],
-    "requires": "separate LibreTranslate service"
+    "macos": "Apple Translation",
+    "windows_linux": {
+      "default": "offline",
+      "offline": "Mozilla Firefox models, one-time download per pair",
+      "online": "MyMemory, explicit confirmation on each request",
+      "local": "optional LibreTranslate on 127.0.0.1:5000",
+      "languages": [
+        "en",
+        "zh-Hans"
+      ]
+    }
   },
   "screen_capture_on_launch": false,
   "keywords": [
@@ -43,5 +41,16 @@
     "screen recorder",
     "screenshot",
     "rust"
+  ],
+  "windows_linux_commands": {
+    "--ocr INPUT [NEW.txt]": "Recognize a local image offline using packaged PP-OCRv6 tiny models",
+    "--self-test EMPTY_DIR": "Generate synthetic GIF and MP4 without display access",
+    "--capabilities [NEW.json]": "Read this metadata"
+  },
+  "macos_commands": [
+    "--version",
+    "--capabilities",
+    "--self-test",
+    "--gif-test INPUT.mp4 NEW.gif"
   ]
 }

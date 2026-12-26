@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -23,7 +23,9 @@ jobs:
         with:
           path: target/release
           key: native-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: native-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-
+          restore-keys: |
+            native-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-
+            native-${{ matrix.os }}-
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - name: Synthetic media
@@ -33,10 +35,37 @@ jobs:
           cmp capabilities.json target/info.json
           ./target/release/pinlite --self-test target/fixtures
           test -s target/fixtures/test.mp4 && test -s target/fixtures/test.gif
+      - name: Translation integration with public synthetic phrases
+        continue-on-error: true
+        env:
+          PINLITE_TRANSLATION_DIR: target/test-models
+        run: cargo test --release --locked translate::tests::services -- --ignored --nocapture
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: pinlite-${{ matrix.os }}
           path: |
             target/release/pinlite
             target/release/pinlite.exe
+          if-no-files-found: error
+  apple:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Apple Silicon and Xcode 26 or newer
+        run: |
+          test "$(uname -m)" = arm64
+          if [ "$(xcodebuild -version | awk '/Xcode/{print int($2)}')" -lt 26 ]; then
+            export DEVELOPER_DIR="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+      - run: cargo test --locked --release --manifest-path macos/Cargo.toml
+      - run: cargo build --locked --release --manifest-path macos/Cargo.toml
+      - run: macos/target/release/pinlite --version
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pinlite-macos-15
+          path: macos/target/release/pinlite
           if-no-files-found: error

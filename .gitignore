@@ -1,4 +1,5 @@
 /target/
+/macos/target/
 /dist/
 /models/
 .DS_Store

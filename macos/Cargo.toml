@@ -1,0 +1,6 @@
+[package]
+name = "pinlite"
+edition = "2021"
+version = "0.3.0"
+license-file = "../LICENSE"
+publish = false

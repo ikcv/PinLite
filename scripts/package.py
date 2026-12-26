@@ -6,14 +6,13 @@ from models import prepare
 target, src, models, notices, out = sys.argv[1:]
 src, models, notices, out = map(Path, (src, models, notices, out))
 expected={'macos-arm64':'Mach-O 64-bit executable arm64',
-          'macos-x86_64':'Mach-O 64-bit executable x86_64',
           'linux-x86_64':'ELF 64-bit LSB pie executable, x86-64',
           'windows-x86_64':'PE32+'}
 arch=subprocess.check_output(['file','-b',str(src)],text=True)
 if expected[target] not in arch or (target.startswith('windows') and 'x86-64' not in arch):
     raise SystemExit('Unexpected binary: '+arch)
 print(arch.strip())
-prepare(models)
+if not target.startswith('macos'):prepare(models)
 out.mkdir(exist_ok=True,parents=True)
 name="PinLite-"+target
 with tempfile.TemporaryDirectory() as temp:
@@ -25,14 +24,14 @@ with tempfile.TemporaryDirectory() as temp:
     binary=dest/('PinLite.exe' if win else 'pinlite')
     shutil.copyfile(src,binary)
     binary.chmod(0o755)
-    for kind in ['det','rec']:
-        m=(dest.parent/'Resources' if mac else dest)/'models'/kind
+    for kind in ([] if mac else ['det','rec']):
+        m=dest/'models'/kind
         m.mkdir(parents=True)
         for f in ['inference.yml','inference.onnx']:
             shutil.copyfile(models/kind/f,m/f)
     for f in ['LICENSE','capabilities.json','README.md','README.zh-CN.md']:
         if Path(f).is_file():shutil.copyfile(f,root/f)
-    shutil.copyfile(notices,root/'THIRD-PARTY.txt')
+    if not mac:shutil.copyfile(notices,root/'THIRD-PARTY.txt')
     if mac:
         import json
         version=json.loads(Path('capabilities.json').read_text())['version']
@@ -40,7 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
         (app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
             CFBundleExecutable='pinlite',CFBundleName='PinLite',CFBundleIdentifier='io.github.ikcv.pinlite',
             CFBundlePackageType='APPL',CFBundleVersion=version,CFBundleShortVersionString=version,
-            NSHighResolutionCapable=True,NSPrincipalClass='NSApplication')))
+            NSHighResolutionCapable=True,LSUIElement=True,LSMinimumSystemVersion="15.0",NSPrincipalClass='NSApplication')))
         subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
         subprocess.run(['codesign','--verify','--strict','--deep',str(app)],check=True)
     if target.startswith('linux'):
