@@ -1,0 +1,47 @@
+{
+  "name": "PinLite",
+  "version": "0.3.0",
+  "repository": "https://github.com/ikcv/PinLite",
+  "license": "LicenseRef-MITNC-1.0",
+  "release": "https://github.com/ikcv/PinLite/releases/latest",
+  "targets": [
+    "macos-arm64",
+    "macos-x86_64",
+    "windows-x86_64",
+    "linux-x86_64"
+  ],
+  "gui": [
+    "primary display region capture",
+    "floating image pins",
+    "PNG",
+    "scroll stitching",
+    "animated GIF",
+    "silent H.264 MP4",
+    "selectable OCR text"
+  ],
+  "commands": {
+    "--ocr INPUT [NEW.txt]": "Recognize a local image offline using packaged PP-OCRv6 tiny models",
+    "--self-test EMPTY_DIR": "Generate synthetic GIF and MP4 without display access",
+    "--capabilities [NEW.json]": "Read this metadata"
+  },
+  "translation": {
+    "optional": true,
+    "endpoint": "http://127.0.0.1:5000/translate",
+    "languages": [
+      "en",
+      "zh"
+    ],
+    "requires": "separate LibreTranslate service"
+  },
+  "screen_capture_on_launch": false,
+  "keywords": [
+    "截图",
+    "贴图",
+    "长截图",
+    "录屏",
+    "OCR",
+    "screen recorder",
+    "screenshot",
+    "rust"
+  ]
+}

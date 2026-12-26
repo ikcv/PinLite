@@ -5,7 +5,13 @@ pub fn models() -> Result<PathBuf> {
     let parent = bin.parent().context("No app directory")?;
     let path = std::env::var_os("PINLITE_MODELS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| parent.join("models"));
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") && parent.ends_with("Contents/MacOS") {
+                parent.join("../Resources/models")
+            } else {
+                parent.join("models")
+            }
+        });
     ensure!(
         path.join("det/inference.onnx").is_file(),
         "Keep models/ beside PinLite or set PINLITE_MODELS"

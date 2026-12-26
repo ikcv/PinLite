@@ -49,6 +49,7 @@ struct Selection {
     area: Option<Rect>,
     display: xcap::Monitor,
     screen: Rect,
+    offset: Vec2,
 }
 struct App {
     _manager: Option<GlobalHotKeyManager>,
@@ -67,6 +68,7 @@ struct App {
     border: Option<Rect>,
     live: bool,
     selection_text: String,
+    international: bool,
 }
 
 fn fonts(ctx: &Context) {
@@ -109,7 +111,6 @@ fn paste() -> Result<RgbaImage> {
 }
 impl App {
     fn new(ctx: &Context) -> Self {
-        fonts(ctx);
         ctx.set_visuals(Visuals::dark());
         let (tx, rx) = mpsc::channel();
         let manager = GlobalHotKeyManager::new().ok();
@@ -126,10 +127,10 @@ impl App {
         let out = tx.clone();
         let context = ctx.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-            if e.state() == HotKeyState::Pressed {
-                if let Some((_, k)) = ids.iter().find(|x| x.0 == e.id()) {
-                    send(&out, &context, Event::Key(*k));
-                }
+            if e.state() == HotKeyState::Pressed
+                && let Some((_, k)) = ids.iter().find(|x| x.0 == e.id())
+            {
+                send(&out, &context, Event::Key(*k));
             }
         }));
         Self {
@@ -149,6 +150,7 @@ impl App {
             border: None,
             live: false,
             selection_text: String::new(),
+            international: false,
         }
     }
     fn pin(&mut self, ctx: &Context, img: RgbaImage) {
@@ -228,13 +230,19 @@ impl App {
             area: None,
             display,
             screen,
+            offset: Vec2::ZERO,
         });
         self.info = format!("{mode:?} · drag a region or Esc");
         Ok(())
     }
     fn start(&mut self, ctx: &Context) -> Result<()> {
         let sel = self.region.take().context("No selection")?;
-        let r = sel.area.context("No area")?;
+        let r = sel
+            .area
+            .context("No area")?
+            .translate(sel.offset)
+            .intersect(Rect::from_min_size(Pos2::ZERO, sel.screen.size()));
+        ensure!(r.is_positive(), "Selection outside primary display");
         let mode = sel.mode;
         let (w, h) = (sel.display.width()?, sel.display.height()?);
         let sx = w as f32 / sel.screen.width();
@@ -307,6 +315,9 @@ impl App {
                     || i.viewport().close_requested()
             });
             let bounds = c.screen_rect();
+            if let Some(inner) = c.input(|i| i.viewport().inner_rect) {
+                sel.offset = inner.min - sel.screen.min;
+            }
             let p = c.layer_painter(LayerId::background());
             let pending = sel.area.is_some();
             if !pending {
@@ -385,10 +396,8 @@ impl App {
         if cancel {
             self.region = None;
             self.info = "Cancelled".into()
-        } else if start {
-            if let Err(e) = self.start(ctx) {
-                self.info = e.to_string();
-            }
+        } else if start && let Err(e) = self.start(ctx) {
+            self.info = e.to_string();
         }
     }
     fn action(&mut self, ctx: &Context, act: usize) {
@@ -508,6 +517,14 @@ impl eframe::App for App {
         [0.; 4]
     }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if !self.international
+            && (!self.words.is_ascii()
+                || !self.translated.is_ascii()
+                || self.info.chars().any(|ch| ch as u32 > 0x3000))
+        {
+            self.international = true;
+            fonts(ctx);
+        }
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 Event::Key(k) => {
@@ -532,12 +549,14 @@ impl eframe::App for App {
                         Ok(Output::Image(img)) => self.pin(ctx, img),
                         Ok(Output::Saved(p)) => self.info = format!("Saved {}", p.display()),
                         Ok(Output::Words(t)) => {
+                            ctx.request_repaint();
                             self.words = t;
                             self.translated.clear();
                             self.selection_text.clear();
                             self.info = "Select text below to copy or translate".into();
                         }
                         Ok(Output::Translation(t)) => {
+                            ctx.request_repaint();
                             self.translated = t;
                             self.info = "Translated locally".into();
                         }
@@ -687,10 +706,10 @@ impl eframe::App for App {
                 }
                 ui.colored_label(TEAL, &self.info);
             });
-        if let Some(k) = key {
-            if let Err(e) = self.key(ctx, k) {
-                self.info = format!("{e:#}")
-            }
+        if let Some(k) = key
+            && let Err(e) = self.key(ctx, k)
+        {
+            self.info = format!("{e:#}")
         }
         if let Some(a) = act {
             self.action(ctx, a)

@@ -1,0 +1,59 @@
+"""Bundle one verified native artifact on a macOS packaging host."""
+import hashlib, os, plistlib, shutil, subprocess, sys, tarfile, tempfile, zipfile
+from pathlib import Path
+from models import prepare
+
+target, src, models, notices, out = sys.argv[1:]
+src, models, notices, out = map(Path, (src, models, notices, out))
+expected={'macos-arm64':'Mach-O 64-bit executable arm64',
+          'macos-x86_64':'Mach-O 64-bit executable x86_64',
+          'linux-x86_64':'ELF 64-bit LSB pie executable, x86-64',
+          'windows-x86_64':'PE32+'}
+arch=subprocess.check_output(['file','-b',str(src)],text=True)
+if expected[target] not in arch or (target.startswith('windows') and 'x86-64' not in arch):
+    raise SystemExit('Unexpected binary: '+arch)
+print(arch.strip())
+prepare(models)
+out.mkdir(exist_ok=True,parents=True)
+name="PinLite-"+target
+with tempfile.TemporaryDirectory() as temp:
+    root=Path(temp)/"PinLite"
+    mac=target.startswith('macos')
+    win=target.startswith('windows')
+    dest=root/'PinLite.app/Contents/MacOS' if mac else root
+    dest.mkdir(parents=True)
+    binary=dest/('PinLite.exe' if win else 'pinlite')
+    shutil.copyfile(src,binary)
+    binary.chmod(0o755)
+    for kind in ['det','rec']:
+        m=(dest.parent/'Resources' if mac else dest)/'models'/kind
+        m.mkdir(parents=True)
+        for f in ['inference.yml','inference.onnx']:
+            shutil.copyfile(models/kind/f,m/f)
+    for f in ['LICENSE','capabilities.json','README.md','README.zh-CN.md']:
+        if Path(f).is_file():shutil.copyfile(f,root/f)
+    shutil.copyfile(notices,root/'THIRD-PARTY.txt')
+    if mac:
+        import json
+        version=json.loads(Path('capabilities.json').read_text())['version']
+        app=root/'PinLite.app'
+        (app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
+            CFBundleExecutable='pinlite',CFBundleName='PinLite',CFBundleIdentifier='io.github.ikcv.pinlite',
+            CFBundlePackageType='APPL',CFBundleVersion=version,CFBundleShortVersionString=version,
+            NSHighResolutionCapable=True,NSPrincipalClass='NSApplication')))
+        subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
+        subprocess.run(['codesign','--verify','--strict','--deep',str(app)],check=True)
+    if target.startswith('linux'):
+        archive=out/(name+'.tar.gz')
+        with tarfile.open(archive,'w:gz') as f:
+            def clean(t):
+                t.uid=t.gid=0
+                t.uname=t.gname='root'
+                return t
+            f.add(root,arcname=root.name,filter=clean)
+    else:
+        archive=out/(name+'.zip')
+        with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as f:
+            for p in sorted(root.rglob('*')):
+                if p.is_file():f.write(p,p.relative_to(root.parent))
+    print(hashlib.sha256(archive.read_bytes()).hexdigest(),archive)

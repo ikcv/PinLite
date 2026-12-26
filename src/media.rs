@@ -139,11 +139,33 @@ pub fn demo(dir: &Path) -> Result<()> {
             ensure!(
                 image::codecs::gif::GifDecoder::new(std::io::BufReader::new(File::open(&file)?))?
                     .into_frames()
-                    .count()
+                    .collect_frames()?
+                    .len()
                     == 12
             );
         }
     }
     println!("12 GIF and MP4 frames verified");
+    Ok(())
+}
+
+#[test]
+fn media_round_trip_and_prevent_overwrite() -> Result<()> {
+    let temp = std::env::temp_dir().join(format!(
+        "pinlite-media-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir(&temp)?;
+    demo(&temp)?;
+    let before = std::fs::read(temp.join("test.gif"))?;
+    assert!(demo(&temp).is_err());
+    assert_eq!(before, std::fs::read(temp.join("test.gif"))?);
+    for name in ["test.gif", "test.mp4"] {
+        std::fs::remove_file(temp.join(name))?;
+    }
+    std::fs::remove_dir(temp)?;
     Ok(())
 }

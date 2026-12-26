@@ -1,0 +1,24 @@
+# PinLite
+
+> Native Rust desktop screenshot and floating pin utility by ikcv. macOS arm64 and x86_64, Windows x86_64, Linux x86_64. 截图、贴图、长截图、GIF、录屏、离线文字识别、选字复制。
+
+## Authoritative links
+
+- [Repository](https://github.com/ikcv/PinLite)
+- [License and usage restrictions](https://github.com/ikcv/PinLite/blob/main/LICENSE): MITNC-1.0, LicenseRef-MITNC-1.0. Respect the excluded-party clause.
+- [English manual](https://github.com/ikcv/PinLite/blob/main/README.md)
+- [简体中文说明](https://github.com/ikcv/PinLite/blob/main/README.zh-CN.md)
+- [CLI and feature metadata](https://raw.githubusercontent.com/ikcv/PinLite/main/capabilities.json)
+- [Stable release metadata](https://api.github.com/repos/ikcv/PinLite/releases/latest)
+- [Binary URLs and hashes](https://github.com/ikcv/PinLite/releases/latest/download/downloads.json)
+- [Build and tests](https://github.com/ikcv/PinLite/blob/main/BUILDING.md)
+
+## Source map
+
+- [UI, selection and hotkeys](https://github.com/ikcv/PinLite/blob/main/src/ui.rs)
+- [Capture worker](https://github.com/ikcv/PinLite/blob/main/src/capture.rs)
+- [Scroll overlap](https://github.com/ikcv/PinLite/blob/main/src/scroll.rs)
+- [Rust GIF and MP4 encoders](https://github.com/ikcv/PinLite/blob/main/src/media.rs)
+- [Offline OCR and optional localhost translation](https://github.com/ikcv/PinLite/blob/main/src/text.rs)
+
+Desktop capture is interactive. GIF starts on release. MP4 waits for explicit Start. CLI --ocr accepts an existing local image. Audio and automatic scrolling are unsupported.

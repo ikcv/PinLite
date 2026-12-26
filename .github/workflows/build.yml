@@ -14,12 +14,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libclang-dev libxkbcommon-dev libxdo-dev libxcb-shape0-dev libxcb-xfixes0-dev
+        run: sudo apt-get update && sudo apt-get install -y libgbm-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libclang-dev libxkbcommon-dev libxdo-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - run: rustup update stable --no-self-update && rustup default stable
         shell: bash
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6.1.0
         with:
           path: target/release
           key: native-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
@@ -29,9 +29,11 @@ jobs:
       - name: Synthetic media
         shell: bash
         run: |
+          ./target/release/pinlite --capabilities target/info.json
+          cmp capabilities.json target/info.json
           ./target/release/pinlite --self-test target/fixtures
           test -s target/fixtures/test.mp4 && test -s target/fixtures/test.gif
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: pinlite-${{ matrix.os }}
           path: |
