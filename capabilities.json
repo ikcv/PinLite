@@ -1,6 +1,6 @@
 {
   "name": "PinLite",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "repository": "https://github.com/ikcv/PinLite",
   "license": "LicenseRef-MITNC-1.0",
   "release": "https://github.com/ikcv/PinLite/releases/latest",
@@ -19,7 +19,9 @@
     "scroll stitching",
     "animated GIF",
     "silent H.264 MP4",
-    "selectable OCR text"
+    "selectable OCR text",
+    "split OCR reader with selectable image regions and editable transcript",
+    "direct pin translation"
   ],
   "translation": {
     "macos": "Apple Translation",

@@ -1,3 +1,4 @@
+mod reader;
 use crate::translate::{self, Mode as Translation};
 use crate::{
     capture::{self, Area, Mode, Output},
@@ -40,6 +41,15 @@ enum Event {
     Status(String),
     Key(usize),
 }
+const PIN_MENU: [(&str, &str); 7] = [
+    ("复制图片", "Ctrl+C"),
+    ("保存为 PNG…", "Ctrl+S"),
+    ("识别文字与选字复制…", "Ctrl+T"),
+    ("翻译图片文字…", ""),
+    ("原始大小", "Ctrl+0"),
+    ("切换半透明", ""),
+    ("关闭贴图", "Ctrl+W"),
+];
 struct Pin {
     texture: TextureHandle,
     image: Arc<RgbaImage>,
@@ -59,6 +69,9 @@ struct Selection {
 }
 struct App {
     _tray: Option<tray::Host>,
+    tray_active: bool,
+    reader: reader::Reader,
+    popup: Option<(ViewportId, Pos2, bool)>,
     fallback: bool,
     startup: u8,
     visible: bool,
@@ -126,7 +139,7 @@ fn paste() -> Result<RgbaImage> {
 }
 impl App {
     fn new(ctx: &Context) -> Self {
-        ctx.set_visuals(Visuals::dark());
+        ctx.set_visuals(Visuals::light());
         let (tx, rx) = mpsc::channel();
         let manager = GlobalHotKeyManager::new().ok();
         let mut ids = vec![];
@@ -150,20 +163,30 @@ impl App {
         }));
         let out = tx.clone();
         let context = ctx.clone();
-        let host = tray::start(Arc::new(move |k| send(&out, &context, Event::Key(k)))).ok();
+        let host = tray::start(
+            Arc::new(move |k| send(&out, &context, Event::Key(k))),
+            &missing,
+        )
+        .ok();
         let fallback = host.is_none();
         fonts(ctx);
         ctx.style_mut(|s| {
             s.spacing.button_padding = vec2(12., 7.);
             s.spacing.item_spacing = vec2(8., 8.);
-            s.visuals.selection.bg_fill = Color32::from_rgb(17, 107, 99);
-            s.visuals.widgets.inactive.bg_fill = Color32::from_rgb(41, 53, 69);
-            s.visuals.widgets.hovered.bg_fill = Color32::from_rgb(44, 88, 89);
-            s.visuals.extreme_bg_color = Color32::from_rgb(14, 20, 30);
+            s.visuals.selection.bg_fill = Color32::from_rgb(177, 214, 255);
+            s.visuals.selection.stroke.color = Color32::BLACK;
+            s.visuals.widgets.inactive.bg_fill = Color32::from_gray(238);
+            s.visuals.widgets.inactive.weak_bg_fill = Color32::from_gray(238);
+            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(217, 234, 255);
+            s.visuals.window_fill = Color32::WHITE;
+            s.visuals.override_text_color = Some(Color32::from_gray(28));
             s.visuals.window_corner_radius = CornerRadius::same(12);
         });
         Self {
             _tray: host,
+            tray_active: false,
+            reader: Default::default(),
+            popup: None,
             fallback,
             startup: 0,
             visible: fallback,
@@ -214,7 +237,12 @@ impl App {
             texture,
             image: Arc::new(img),
             id,
-            zoom: 1.,
+            zoom: {
+                let m = ctx
+                    .input(|i| i.viewport().monitor_size)
+                    .unwrap_or(vec2(1280., 800.));
+                (m.x * 0.8 / w as f32).min(m.y * 0.8 / h as f32).min(1.)
+            },
             native_alpha: false,
             alpha: 100,
         });
@@ -227,12 +255,19 @@ impl App {
             if !self.visible || self.startup == 2 {
                 self.startup = 3;
                 ctx.send_viewport_cmd(Cmd::Decorations(true));
-                ctx.send_viewport_cmd(Cmd::MinInnerSize(vec2(490., 430.)));
-                ctx.send_viewport_cmd(Cmd::InnerSize(vec2(580., 490.)));
+                ctx.send_viewport_cmd(Cmd::MinInnerSize(vec2(780., 330.)));
+                ctx.send_viewport_cmd(Cmd::InnerSize(vec2(860., 520.)));
                 #[cfg(windows)]
                 {
                     ctx.send_viewport_cmd(Cmd::MousePassthrough(false));
-                    ctx.send_viewport_cmd(Cmd::OuterPosition(pos2(64., 64.)));
+                    let screen = ctx
+                        .input(|i| i.viewport().monitor_size)
+                        .unwrap_or(vec2(1024., 768.));
+                    ctx.send_viewport_cmd(Cmd::OuterPosition(
+                        ((screen - vec2(860., 520.)) * 0.5)
+                            .max(Vec2::ZERO)
+                            .to_pos2(),
+                    ));
                 }
             }
             ctx.send_viewport_cmd(Cmd::Visible(true));
@@ -395,7 +430,7 @@ impl App {
         let absolute = r.translate(sel.screen.min.to_vec2());
         let below = absolute.bottom() + 58. < sel.screen.bottom();
         let above = absolute.top() - 58. > sel.screen.top();
-        self.bar = if below || above {
+        self.bar = if self.fallback && (below || above) {
             Some(pos2(
                 absolute.left().min(sel.screen.right() - 320.),
                 if below {
@@ -438,16 +473,20 @@ impl App {
             let mut start = false;
             let mut cancel = false;
             let pos = pos2(
-                abs.left().min(sel.screen.right() - 320.),
+                (abs.center().x - 120.).clamp(sel.screen.left(), sel.screen.right() - 240.),
                 if abs.bottom() + 58. < sel.screen.bottom() {
                     abs.bottom() + 6.
                 } else {
                     (abs.top() - 54.).max(sel.screen.top())
                 },
             );
-            toolbar(ctx, pos, |ui| {
-                ui.colored_label(ORANGE, "MP4  待录制");
-                start = ui.button("开始录制").clicked();
+            toolbar(ctx, pos, vec2(240., 50.), |ui| {
+                start = ui
+                    .add(
+                        Button::new(RichText::new("开始录制    Ctrl+Alt+R").color(Color32::BLACK))
+                            .fill(ORANGE),
+                    )
+                    .clicked();
                 cancel = ui.button("取消").clicked()
                     || ui.input(|i| i.key_pressed(Key::Escape) || i.viewport().close_requested());
             });
@@ -455,6 +494,7 @@ impl App {
                 self.region = None;
             } else if start && let Err(e) = self.start(ctx) {
                 self.panel(ctx, true);
+                self.reader.error = true;
                 self.info = e.to_string();
             }
             return;
@@ -573,22 +613,37 @@ impl App {
             self.info = "Cancelled".into()
         } else if start && let Err(e) = self.start(ctx) {
             self.panel(ctx, true);
+            self.reader.error = true;
             self.info = e.to_string();
         }
     }
     fn action(&mut self, ctx: &Context, act: usize) {
         let img = self.pins.get(self.selected).map(|p| p.image.clone());
-        if act == 2 {
+        if matches!(act, 2 | 6) {
+            if self.busy {
+                return;
+            }
+            let Some(pin) = self.pins.get(self.selected) else {
+                return;
+            };
+            self.reader = reader::Reader::new(pin, act == 6);
+            self.words.clear();
+            self.selection_text.clear();
+            self.translated.clear();
+            self.confirm = None;
             self.panel(ctx, true);
         }
+        let act = if act == 6 { 2 } else { act };
         if act <= 1 {
             let Some(img) = img else { return };
+            self.reader.error = false;
             self.info = if act == 0 {
                 copy(&img)
             } else {
                 save::image(&img)
             }
             .unwrap_or_else(|e| {
+                self.reader.error = true;
                 self.panel(ctx, true);
                 e.to_string()
             });
@@ -614,6 +669,8 @@ impl App {
             s = value;
         }
         self.busy = true;
+        self.reader.error = false;
+        self.translated.clear();
         self.info = if act == 2 {
             "正在本地识别…"
         } else {
@@ -629,7 +686,7 @@ impl App {
         thread::spawn(move || {
             let r = std::panic::catch_unwind(|| {
                 if act == 2 {
-                    text::recognize((*img.context("Choose a pin")?).clone()).map(Output::Words)
+                    text::regions((*img.context("Choose a pin")?).clone()).map(Output::Words)
                 } else {
                     if act == 5 {
                         translate::install(translate::direction(&s))?;
@@ -642,16 +699,87 @@ impl App {
         });
     }
     fn pins(&mut self, ctx: &Context) {
+        let mut choice = None;
+        if let Some((id, position, seen)) = self.popup {
+            if self.pins.iter().any(|p| p.id == id) {
+                let mut dismiss = false;
+                let mut focused = false;
+                let builder = ViewportBuilder::default()
+                    .with_position(position)
+                    .with_inner_size(vec2(248., 222.))
+                    .with_taskbar(false)
+                    .with_always_on_top()
+                    .with_decorations(false)
+                    .with_resizable(false);
+                ctx.show_viewport_immediate(
+                    ViewportId::from_hash_of(("pin-menu", id)),
+                    builder,
+                    |c, _| {
+                        focused = c.input(|i| i.focused);
+                        dismiss = (seen && !focused)
+                            || c.input(|i| {
+                                i.key_pressed(Key::Escape) || i.viewport().close_requested()
+                            });
+                        CentralPanel::default()
+                            .frame(Frame::new().fill(Color32::from_gray(248)).inner_margin(6))
+                            .show(c, |ui| {
+                                ui.spacing_mut().item_spacing.y = 0.;
+                                for (index, (label, key)) in PIN_MENU.iter().enumerate() {
+                                    let (rect, r) =
+                                        ui.allocate_exact_size(vec2(236., 30.), Sense::click());
+                                    let color = if r.hovered() {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            5.,
+                                            Color32::from_rgb(0, 118, 235),
+                                        );
+                                        Color32::WHITE
+                                    } else {
+                                        Color32::from_gray(28)
+                                    };
+                                    ui.painter().text(
+                                        rect.left_center() + vec2(10., 0.),
+                                        Align2::LEFT_CENTER,
+                                        *label,
+                                        FontId::proportional(14.),
+                                        color,
+                                    );
+                                    ui.painter().text(
+                                        rect.right_center() - vec2(10., 0.),
+                                        Align2::RIGHT_CENTER,
+                                        *key,
+                                        FontId::proportional(13.),
+                                        color,
+                                    );
+                                    if r.clicked() {
+                                        choice = Some((id, index));
+                                        dismiss = true;
+                                    }
+                                }
+                            });
+                    },
+                );
+                self.popup = if dismiss {
+                    ctx.request_repaint();
+                    None
+                } else {
+                    Some((id, position, seen || focused))
+                };
+            } else {
+                self.popup = None;
+            }
+        }
         let mut close = None;
         let mut action = None;
         for (i, pin) in self.pins.iter_mut().enumerate() {
-            let base = pin.texture.size_vec2();
-            let fit = (640. / base.x.max(base.y)).min(1.);
+            let base = vec2(pin.image.width() as f32, pin.image.height() as f32);
+
+            let original_zoom = pin.zoom;
             let build = ViewportBuilder::default()
                 .with_title(format!("PinLite-{}-{:?}", std::process::id(), pin.id))
                 .with_taskbar(false)
                 .with_decorations(false)
-                .with_inner_size((base * fit * pin.zoom).max(vec2(32., 32.)))
+                .with_inner_size((base * pin.zoom).max(vec2(32., 32.)))
                 .with_always_on_top()
                 .with_transparent(true);
             ctx.show_viewport_immediate(pin.id, build, |c, _| {
@@ -694,37 +822,59 @@ impl App {
                             .clamp(15, 100) as u8;
                     } else if scroll != 0. {
                         pin.zoom = (pin.zoom * (scroll * 0.005).exp()).clamp(0.1, 6.);
-                        c.send_viewport_cmd(Cmd::InnerSize(
-                            (base * fit * pin.zoom).max(vec2(32., 32.)),
-                        ));
                     }
-                    r.context_menu(|ui| {
-                        for (a, name) in [
-                            "复制图片    Ctrl+C",
-                            "另存为…    Ctrl+S",
-                            "识别文字与翻译    Ctrl+T",
-                        ]
-                        .iter()
-                        .enumerate()
-                        {
-                            if ui.button(*name).clicked() {
-                                action = Some((i, a));
-                                ui.close_menu();
-                            }
-                        }
-                        ui.separator();
-                        ui.label("不透明度");
-                        ui.add(Slider::new(&mut pin.alpha, 15..=100).suffix("%"));
-                        ui.horizontal(|ui| {
-                            for n in [25, 55, 100] {
-                                ui.selectable_value(&mut pin.alpha, n, format!("{n}%"));
-                            }
+                    if r.secondary_clicked()
+                        && let Some(p) = r.interact_pointer_pos()
+                    {
+                        let (origin, screen) = c.input(|i| {
+                            (
+                                i.viewport().inner_rect.map_or(Pos2::ZERO, |r| r.min),
+                                i.viewport().monitor_size,
+                            )
                         });
-                        ui.separator();
-                        if ui.button("关闭贴图").clicked() {
-                            close = Some(i);
+                        let mut pos = origin + p.to_vec2();
+                        if let Some(size) = screen
+                            && origin.x >= 0.
+                            && origin.y >= 0.
+                            && origin.x < size.x
+                            && origin.y < size.y
+                        {
+                            pos = pos.min((size - vec2(250., 224.)).to_pos2());
                         }
-                    });
+                        self.popup = Some((pin.id, pos, false));
+                        ctx.request_repaint();
+                    }
+                    let command = choice
+                        .filter(|(id, _)| *id == pin.id)
+                        .map(|(_, a)| a)
+                        .or_else(|| {
+                            c.input(|i| {
+                                if i.modifiers.ctrl && !i.modifiers.alt {
+                                    if i.key_pressed(Key::Num0) {
+                                        return Some(4);
+                                    }
+                                    if i.key_pressed(Key::W) {
+                                        return Some(6);
+                                    }
+                                }
+                                None
+                            })
+                        });
+                    match command {
+                        Some(a @ 0..=2) => action = Some((i, a)),
+                        Some(3) => action = Some((i, 6)),
+                        Some(4) => pin.zoom = 1.,
+                        Some(5) => pin.alpha = if pin.alpha == 100 { 55 } else { 100 },
+                        Some(6) => close = Some(i),
+                        _ => {}
+                    }
+                    if original_zoom != pin.zoom {
+                        let size = (base * pin.zoom).max(vec2(32., 32.));
+                        if let Some(frame) = c.input(|i| i.viewport().inner_rect) {
+                            c.send_viewport_cmd(Cmd::OuterPosition(frame.center() - size * 0.5));
+                        }
+                        c.send_viewport_cmd(Cmd::InnerSize(size));
+                    }
                     if pin.alpha != old_alpha {
                         #[cfg(windows)]
                         {
@@ -771,17 +921,17 @@ fn outline(ctx: &Context, r: Rect, color: Color32) {
         });
     }
 }
-fn toolbar(ctx: &Context, pos: Pos2, mut draw: impl FnMut(&mut Ui)) {
+fn toolbar(ctx: &Context, pos: Pos2, size: Vec2, mut draw: impl FnMut(&mut Ui)) {
     let b = ViewportBuilder::default()
         .with_position(pos)
-        .with_inner_size(vec2(320., 46.))
+        .with_inner_size(size)
         .with_taskbar(false)
         .with_always_on_top()
         .with_decorations(false)
         .with_resizable(false);
     ctx.show_viewport_immediate(ViewportId::from_hash_of("bar"), b, |c, _| {
         CentralPanel::default()
-            .frame(Frame::new().fill(INK).inner_margin(7))
+            .frame(Frame::new().fill(Color32::from_gray(246)).inner_margin(8))
             .show(c, |ui| {
                 ui.horizontal(|ui| draw(ui));
             });
@@ -812,6 +962,7 @@ impl eframe::App for App {
             } else {
                 self.pending = None;
                 if let Err(e) = self.freeze(ctx, key) {
+                    self.reader.error = true;
                     self.info = format!("{e:#}");
                     self.panel(ctx, true);
                 }
@@ -822,6 +973,7 @@ impl eframe::App for App {
                 Event::Key(k) => {
                     if let Err(e) = self.key(ctx, k) {
                         self.panel(ctx, true);
+                        self.reader.error = true;
                         self.info = e.to_string()
                     }
                 }
@@ -846,10 +998,23 @@ impl eframe::App for App {
                         }
                         Ok(Output::Words(t)) => {
                             ctx.request_repaint();
-                            self.words = t;
+                            self.words = t
+                                .iter()
+                                .map(|line| line.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            self.reader.lines = t;
                             self.translated.clear();
                             self.selection_text.clear();
-                            self.info = "选中文字即可复制或翻译".into();
+                            self.info = "未选中时使用全文".into();
+                            if self.reader.auto && !self.words.is_empty() && self.visible {
+                                self.reader.translation_open = true;
+                                if self.translation != Translation::Offline
+                                    || translate::installed(translate::direction(&self.words))
+                                {
+                                    self.action(ctx, 3);
+                                }
+                            }
                         }
                         Ok(Output::Translation(t)) => {
                             ctx.request_repaint();
@@ -857,6 +1022,7 @@ impl eframe::App for App {
                             self.info = "翻译完成".into();
                         }
                         Err(e) => {
+                            self.reader.error = true;
                             self.info = format!("{e:#}");
                             self.panel(ctx, true);
                         }
@@ -879,11 +1045,19 @@ impl eframe::App for App {
         }
         self.selector(ctx);
         self.pins(ctx);
+        let active =
+            self.stop.is_some() || self.region.as_ref().is_some_and(|s| s.mode != Mode::Shot);
+        if active != self.tray_active {
+            self.tray_active = active;
+            if let Some(host) = &self._tray {
+                tray::set_active(host, active, &self.hotkeys);
+            }
+        }
         if let Some(rect) = self.border {
             outline(ctx, rect, if self.live { RED } else { ORANGE });
             if let Some(pos) = self.bar {
                 let mut stop = false;
-                toolbar(ctx, pos, |ui| {
+                toolbar(ctx, pos, vec2(320., 46.), |ui| {
                     stop = ui.button("停止   Ctrl+Alt+S").clicked()
                         || ui.input(|i| i.viewport().close_requested());
                     ui.colored_label(RED, &self.info);
@@ -904,118 +1078,7 @@ impl eframe::App for App {
         if !self.visible {
             return;
         }
-        let mut key = None;
-        let mut act = None;
-        CentralPanel::default()
-            .frame(Frame::new().fill(INK).inner_margin(18))
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = vec2(7., 8.);
-                ui.horizontal(|ui|{
-                    ui.colored_label(TEAL,RichText::new("PinLite").size(20.).strong());
-                    ui.label("文字识别与翻译");
-                    ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                        if ui.button("关闭所有贴图").clicked(){self.pins.clear();self.selected=0;}
-                    });
-                });
-                ui.separator();
-                if self.fallback {
-                    ui.horizontal_wrapped(|ui|{
-                        for (i,name) in ["截图","贴图","GIF","录屏","长截图","停止"].iter().enumerate(){
-                            if ui.button(*name).clicked(){key=Some(i);}
-                        }
-                    });
-                }
-                if !self.hotkeys.is_empty() {
-                    ui.colored_label(ORANGE, format!("快捷键不可用 {}", self.hotkeys));
-                }
-                ui.separator();
-                ui.horizontal(|ui|{
-                    ui.strong("原文");
-                    if ui.add_enabled(!self.pins.is_empty()&&!self.busy,Button::new("识别当前贴图")).clicked(){act=Some(2);}
-                                        if ui.button("复制").clicked() {
-                        ctx.copy_text(if self.selection_text.is_empty() {
-                            self.words.clone()
-                        } else {
-                            self.selection_text.clone()
-                        });
-                    }
-                });
-                ui.horizontal_wrapped(|ui|{
-                    egui::ComboBox::from_id_salt("translation-mode").selected_text(match self.translation{Translation::Offline=>"离线翻译",Translation::Online=>"在线翻译",Translation::Local=>"本机服务"}).show_ui(ui,|ui|{
-                        ui.selectable_value(&mut self.translation,Translation::Offline,"离线 · Firefox");
-                        ui.selectable_value(&mut self.translation,Translation::Online,"在线 · MyMemory");
-                        ui.selectable_value(&mut self.translation,Translation::Local,"本机 · LibreTranslate");
-                    });
-                    let input=if self.selection_text.is_empty(){&self.words}else{&self.selection_text};
-                    let pair=translate::direction(input);
-                    let needs=self.translation==Translation::Offline && !translate::installed(pair);
-                    if ui
-                        .add_enabled(
-                            !self.words.is_empty() && !self.busy,
-                            Button::new(if needs{format!("安装 {pair} (约 33 MB) 并翻译")}else{format!("翻译 {pair}")}),
-                        )
-                        .on_hover_text("Offline packs download from Mozilla. Online asks before sending text. Local uses 127.0.0.1:5000.")
-                        .clicked()
-                    {
-                        act = Some(if needs{5}else{3})
-                    }
-                });
-                ScrollArea::vertical().max_height(130.).show(ui, |ui| {
-                    let edit = TextEdit::multiline(&mut self.words)
-                        .desired_rows(6)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("右键贴图识别文字，也可以直接粘贴原文")
-                        .show(ui);
-                    if let Some(r) = edit.cursor_range {
-                        self.selection_text = self
-                            .words
-                            .chars()
-                            .skip(r.as_sorted_char_range().start)
-                            .take(r.as_sorted_char_range().len())
-                            .collect();
-                    }
-                });
-                if !self.translated.is_empty() {
-                    ScrollArea::vertical()
-                        .id_salt("translation")
-                        .max_height(110.)
-                        .show(ui, |ui| {
-                            ui.add(Label::new(&self.translated).selectable(true));
-                        });
-                }
-                ui.colored_label(TEAL, &self.info);
-            });
-        if self.translation != Translation::Online {
-            self.confirm = None;
-        }
-        if let Some(input) = self.confirm.clone() {
-            egui::Window::new("确认发送给 MyMemory？")
-                .collapsible(false)
-                .resizable(false)
-                .default_width(360.)
-                .show(ctx, |ui| {
-                    ui.label("仅发送下方文字至 api.mymemory.translated.net，请勿发送敏感内容。");
-                    ScrollArea::vertical().max_height(120.).show(ui, |ui| {
-                        ui.label(input);
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            self.confirm = None;
-                        }
-                        if ui.button("发送并翻译").clicked() {
-                            act = Some(4);
-                        }
-                    });
-                });
-        }
-        if let Some(k) = key
-            && let Err(e) = self.key(ctx, k)
-        {
-            self.info = format!("{e:#}")
-        }
-        if let Some(a) = act {
-            self.action(ctx, a)
-        }
+        self.reader_ui(ctx);
     }
 }
 pub fn run() -> Result<()> {
@@ -1024,7 +1087,7 @@ pub fn run() -> Result<()> {
     let viewport = viewport.with_position(PARKED);
     let opts = eframe::NativeOptions {
         viewport: viewport
-            .with_title("PinLite")
+            .with_title("文字识别   ·   在图片或右侧文字中拖选")
             .with_inner_size(vec2(1., 1.))
             .with_decorations(false)
             .with_visible(cfg!(windows))

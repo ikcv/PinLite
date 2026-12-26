@@ -5,19 +5,46 @@ pub const CLEAR: usize = 7;
 pub const QUIT: usize = 8;
 pub const OFFLINE: usize = 9;
 pub const ONLINE: usize = 10;
-#[cfg(any(windows, target_os = "linux"))]
-pub const ITEMS: [&str; 9] = [
-    "截图并贴图    Ctrl+Alt+P",
-    "贴剪贴板图片    Ctrl+Alt+V",
-    "录制 GIF    Ctrl+Alt+G",
-    "录制视频 MP4    Ctrl+Alt+R",
-    "滚动长截图    Ctrl+Alt+L",
-    "停止并完成    Ctrl+Alt+S",
-    "文字识别与翻译",
-    "关闭所有贴图",
-    "退出 PinLite",
-];
-
+pub fn entries(active: bool, missing: &str) -> Vec<(usize, String)> {
+    let mut rows = Vec::new();
+    for (i, (label, k)) in [
+        ("截图并贴图", "P"),
+        ("贴剪贴板图片", "V"),
+        ("录制 GIF", "G"),
+        ("录制视频 MP4", "R"),
+        ("滚动长截图", "L"),
+        ("停止并完成", "S"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 5 && !active {
+            continue;
+        }
+        let suffix = if missing.contains(&format!("Key{k}")) {
+            "（快捷键不可用）".to_string()
+        } else {
+            format!("    Ctrl+Alt+{k}")
+        };
+        rows.push((i, format!("{label}{suffix}")));
+    }
+    rows.push((CLEAR, "关闭所有贴图".into()));
+    if !active {
+        rows.push((QUIT, "退出 PinLite".into()));
+    }
+    rows
+}
+#[test]
+fn matches_mac_menu_states() {
+    for (active, keys) in [
+        (false, vec![0, 1, 2, 3, 4, CLEAR, QUIT]),
+        (true, vec![0, 1, 2, 3, 4, 5, CLEAR]),
+    ] {
+        let rows = entries(active, "KeyG ");
+        assert_eq!(rows.iter().map(|x| x.0).collect::<Vec<_>>(), keys);
+        assert!(rows[2].1.contains("不可用"));
+    }
+}
 pub fn icon() -> Vec<u8> {
     let mut rgba = Vec::new();
     for y in 0..32i32 {
@@ -44,18 +71,9 @@ pub fn icon() -> Vec<u8> {
 #[cfg(windows)]
 pub type Host = tray_icon::TrayIcon;
 #[cfg(windows)]
-pub fn start(cb: Callback) -> anyhow::Result<Host> {
-    use tray_icon::{
-        Icon, TrayIconBuilder,
-        menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-    };
-    let menu = Menu::new();
-    for (i, name) in ITEMS.iter().enumerate() {
-        if matches!(i, 2 | 6 | 8) {
-            menu.append(&PredefinedMenuItem::separator())?;
-        }
-        menu.append(&MenuItem::with_id(i.to_string(), *name, true, None))?;
-    }
+pub fn start(cb: Callback, missing: &str) -> anyhow::Result<Host> {
+    use tray_icon::{Icon, TrayIconBuilder, menu::MenuEvent};
+    let menu = windows_menu(false, missing)?;
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         if let Ok(i) = event.id.0.parse::<usize>() {
             cb(i);
@@ -69,7 +87,7 @@ pub fn start(cb: Callback) -> anyhow::Result<Host> {
         .build()?)
 }
 #[cfg(target_os = "linux")]
-pub struct Indicator(Callback);
+pub struct Indicator(Callback, bool, String);
 #[cfg(target_os = "linux")]
 impl ksni::Tray for Indicator {
     fn id(&self) -> String {
@@ -101,8 +119,8 @@ impl ksni::Tray for Indicator {
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         let mut items = vec![];
-        for (i, label) in ITEMS.iter().enumerate() {
-            if matches!(i, 2 | 6 | 8) {
+        for (i, label) in entries(self.1, &self.2) {
+            if matches!(i, 2 | CLEAR) {
                 items.push(ksni::MenuItem::Separator);
             }
             items.push(
@@ -120,13 +138,37 @@ impl ksni::Tray for Indicator {
 #[cfg(target_os = "linux")]
 pub type Host = ksni::blocking::Handle<Indicator>;
 #[cfg(target_os = "linux")]
-pub fn start(cb: Callback) -> anyhow::Result<Host> {
+pub fn start(cb: Callback, missing: &str) -> anyhow::Result<Host> {
     use ksni::blocking::TrayMethods;
-    Ok(Indicator(cb).spawn()?)
+    Ok(Indicator(cb, false, missing.into()).spawn()?)
 }
 #[cfg(target_os = "macos")]
 pub type Host = ();
 #[cfg(target_os = "macos")]
-pub fn start(_: Callback) -> anyhow::Result<Host> {
+pub fn start(_: Callback, _: &str) -> anyhow::Result<Host> {
     anyhow::bail!("Use the native macos target")
+}
+
+#[cfg(windows)]
+fn windows_menu(active: bool, missing: &str) -> anyhow::Result<tray_icon::menu::Menu> {
+    use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
+    let menu = Menu::new();
+    for (i, label) in entries(active, missing) {
+        if matches!(i, 2 | CLEAR) {
+            menu.append(&PredefinedMenuItem::separator())?;
+        }
+        menu.append(&MenuItem::with_id(i.to_string(), label, true, None))?;
+    }
+    Ok(menu)
+}
+pub fn set_active(host: &Host, active: bool, missing: &str) {
+    #[cfg(windows)]
+    if let Ok(menu) = windows_menu(active, missing) {
+        host.set_menu(Some(Box::new(menu)));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = host.update(|s| s.1 = active);
+    }
+    let _ = (host, active, missing);
 }

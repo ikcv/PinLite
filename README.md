@@ -47,7 +47,7 @@ Drag a pin to move it. Scroll over it to zoom, double-click to dismiss, or right
 
 ## Text and privacy
 
-On Windows and Linux, Read text runs PaddleOCR PP-OCRv6 tiny locally. Select a range in the editable text box to copy or translate it. With no selection the whole text is used. OCR models ship in the binaries' archives. They are not fetched by the app. Very large images can take time and memory.
+On Windows and Linux, Ctrl+0 resets size and Ctrl+W closes the pin. The context menu follows the seven macOS actions, including direct image translation. Ctrl+T opens a split reader with a selectable image on the left and editable text on the right. Select OCR regions on the image or individual characters in the editor. Choose the translation engine in the translation dialog. Recognition runs PaddleOCR PP-OCRv6 tiny locally. Select a range in the editable text box to copy or translate it. With no selection the whole text is used. OCR models ship in the binaries' archives. They are not fetched by the app. Very large images can take time and memory.
 
 Windows and Linux have three translation modes for English and Simplified Chinese. Paste text directly or use OCR. Select a range or use the entire text.
 

@@ -19,6 +19,13 @@ pub fn models() -> Result<PathBuf> {
     Ok(path)
 }
 pub fn recognize(image: image::RgbaImage) -> Result<String> {
+    Ok(regions(image)?
+        .into_iter()
+        .map(|line| line.text)
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+pub fn regions(image: image::RgbaImage) -> Result<Vec<pure_onnx_ocr::OcrResult>> {
     let base = models()?;
     let engine = pure_onnx_ocr::OcrEngineBuilder::new()
         .det_model_dir(base.join("det"))
@@ -30,9 +37,8 @@ pub fn recognize(image: image::RgbaImage) -> Result<String> {
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(lines
         .into_iter()
-        .map(|x| x.text)
-        .collect::<Vec<_>>()
-        .join("\n"))
+        .filter(|line| !line.text.trim().is_empty())
+        .collect())
 }
 pub fn translate(input: &str) -> Result<String> {
     let zh = input

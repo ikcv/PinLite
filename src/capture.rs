@@ -47,7 +47,7 @@ fn filename(ext: &str) -> Result<PathBuf> {
 pub enum Output {
     Image(RgbaImage),
     Saved(PathBuf),
-    Words(String),
+    Words(Vec<pure_onnx_ocr::OcrResult>),
     Translation(String),
 }
 pub fn run(
